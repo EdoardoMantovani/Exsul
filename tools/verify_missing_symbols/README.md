@@ -1,0 +1,86 @@
+Simple tool written for understanding which functions still needs to be implemented in Exsul,
+it uses readelf -sW for searching the 'UND' symbol in the target kernel object and search if exists
+the entry in stub/functions/
+
+usage example:
+```
+> perl verify_missing_symbols.pl /lib/modules/7.0.0-42-generic/kernel/drivers/net/wireless/intel/iwlwifi/iwlwifi.ko  /home/nds32/Desktop/Sodalitium
+example usage: verify_missing_symbols.pl btintel.ko exsul_path
+[!] stub dmi_get_system_info not implemented!
+[!] stub is_vmalloc_addr not implemented!
+[!] stub dmam_pool_create not implemented!
+[!] stub reg_query_regdb_wmm not implemented!
+[!] stub try_module_get not implemented!
+[!] stub bpf_trace_run4 not implemented!
+[!] stub ktime_get_coarse_with_offset not implemented!
+[!] stub __trace_trigger_soft_disabled not implemented!
+[!] stub dma_unmap_page_attrs not implemented!
+[!] stub this_cpu_off not implemented!
+[!] stub bsearch not implemented!
+[!] stub pci_assign_resource not implemented!
+[!] stub timer_delete not implemented!
+[!] stub net_ratelimit not implemented!
+[!] stub free_pages not implemented!
+[!] stub __per_cpu_offset not implemented!
+[!] stub dma_pool_alloc not implemented!
+[!] stub dma_map_page_attrs not implemented!
+[!] stub pcim_request_all_regions not implemented!
+[!] stub device_reprobe not implemented!
+[!] stub pci_enable_msix_range not implemented!
+[!] stub __free_pages not implemented!
+[!] stub kstrtouint_from_user not implemented!
+[!] stub module_put not implemented!
+[!] stub hugetlb_optimize_vmemmap_key not implemented!
+[!] stub synchronize_irq not implemented!
+[!] stub kobject_uevent_env not implemented!
+[!] stub __dma_sync_single_for_cpu not implemented!
+[!] stub perf_trace_buf_alloc not implemented!
+[!] stub perf_trace_run_bpf_submit not implemented!
+[!] stub request_firmware_nowait not implemented!
+[!] stub simple_open not implemented!
+[!] stub dma_pool_free not implemented!
+[!] stub krealloc_node_align_noprof not implemented!
+[!] stub bpf_trace_run5 not implemented!
+[!] stub kmem_cache_free not implemented!
+[!] stub dma_alloc_attrs not implemented!
+[!] stub debugfs_remove not implemented!
+[!] stub phys_base not implemented!
+[!] stub __cpu_online_mask not implemented!
+[!] stub __cpu_possible_mask not implemented!
+[!] stub tracepoint_srcu not implemented!
+[!] stub timer_shutdown_sync not implemented!
+[!] stub kmem_cache_alloc_noprof not implemented!
+[!] stub nr_cpu_ids not implemented!
+[!] stub __kmem_cache_create_args not implemented!
+[!] stub pci_reset_function not implemented!
+[!] stub free_percpu not implemented!
+[!] stub dma_set_coherent_mask not implemented!
+[!] stub dev_coredumpsg not implemented!
+[!] stub dma_free_attrs not implemented!
+[!] stub pcpu_alloc_noprof not implemented!
+[!] stub trace_event_buffer_reserve not implemented!
+[!] stub dma_map_sgtable not implemented!
+[!] stub sg_pcopy_from_buffer not implemented!
+[!] stub ip_send_check not implemented!
+[!] stub __SCT__cond_resched not implemented!
+[!] stub alloc_pages_noprof not implemented!
+[!] stub pcim_iomap not implemented!
+[!] stub pci_match_id not implemented!
+[!] stub system_unbound_wq not implemented!
+[!] stub pci_get_slot not implemented!
+[!] stub pci_stop_and_remove_bus_device not implemented!
+[!] stub _dev_crit not implemented!
+[!] stub sg_nents not implemented!
+[!] stub dma_unmap_sg_attrs not implemented!
+[!] stub seq_release_private not implemented!
+[!] stub device_release_driver not implemented!
+[!] stub bpf_trace_run7 not implemented!
+[!] stub pci_rescan_bus not implemented!
+[!] stub __SCT__preempt_schedule_notrace not implemented!
+[!] stub pcim_enable_device not implemented!
+[!] stub __skb_gso_segment not implemented!
+[!] stub sg_init_table not implemented!
+[!] stub kvmemdup not implemented!
+[!] stub __request_module not implemented!
+[!] stub kmem_cache_destroy not implemented!
+```
