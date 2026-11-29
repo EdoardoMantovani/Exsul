@@ -50,6 +50,8 @@ struct work_struct;
 struct lock_class_key;
 struct file_operations;
 
+struct timer_list;
+
 struct netdev_hw_addr_list;
 
 struct tso_t;
@@ -101,4 +103,5 @@ struct pci_bus;
 struct pci_ops;
 struct pci_dev;
 struct pci_driver;
+struct msix_entry;
 struct pci_bus_region;

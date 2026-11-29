@@ -5,7 +5,7 @@ int mod_timer(struct timer_list *timer, unsigned long expires){
 	struct hlist_node **pprev = NULL;
 
 	pthread_mutex_lock(&director.timer_lock);
-	if(director.timer_stopping){
+	if(director.timer_stopping || timer->function == NULL){
 		pthread_mutex_unlock(&director.timer_lock);
 		return ret;
 	}

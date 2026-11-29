@@ -1,4 +1,4 @@
-/* contains the main code used for calculating/emulating jiffies */
+/* contains the main code used for calculating/emulating jiffies and the timer related functions */
 
 /*
  * time_is_after_jiffies - return true if a is after jiffies
@@ -208,4 +208,65 @@ static void __enqueue_timer(struct timer_list *timer){
 		curr->pprev = &timer->entry.next;
 	}
 	*pprev = &timer->entry;
+}
+
+/*
+ * timer_pending - is a timer pending?
+ * @timer: the timer in question
+ *
+ * timer_pending will tell whether a given timer is currently pending,
+ * or not. Callers must ensure serialization wrt. other operations done
+ * to this timer, eg. interrupt contexts, or other CPUs on SMP.
+ *
+ * Returns: 1 if the timer is pending, 0 if not.
+ */
+static inline int timer_pending(const struct timer_list * timer){
+	int ret = 0;
+
+	ret = !hlist_unhashed_lockless(&timer->entry);
+	return ret;
+}
+
+/*
+ * __timer_delete - Internal function: Deactivate a timer
+ * @timer:	The timer to be deactivated
+ * @shutdown:	If true, this indicates that the timer is about to be
+ *		shutdown permanently.
+ *
+ * If @shutdown is true then @timer->function is set to NULL under the
+ * timer base lock which prevents further rearming of the time. In that
+ * case any attempt to rearm @timer after this function returns will be
+ * silently ignored.
+ *
+ * Return:
+ * * %0 - The timer was not pending
+ * * %1 - The timer was pending and deactivated
+ */
+static int __timer_delete(struct timer_list *timer, bool shutdown){
+	int ret = 0;
+	struct hlist_node *next = NULL;
+	struct hlist_node **pprev = NULL;
+
+	if(timer == NULL){
+		return ret;
+	}
+	pthread_mutex_lock(&director.timer_lock);
+	if(timer->entry.pprev != NULL){
+		ret = true;
+		next = timer->entry.next;
+		pprev = timer->entry.pprev;
+		*pprev = next;
+		if(next != NULL){
+			next->pprev = pprev;
+		}
+		/* de-initialize every pointer of the timer, delete the 'next' and 'pprev' for the other linked timers */
+		timer->entry.next = NULL;
+		timer->entry.pprev = NULL;
+		pthread_cond_signal(&director.timer_cond);
+	}
+	if(shutdown == true){
+		timer->function = NULL;
+	}
+	pthread_mutex_unlock(&director.timer_lock);
+	return ret;
 }

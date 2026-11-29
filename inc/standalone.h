@@ -696,6 +696,29 @@ int hci_send_command(void *device, u16 opcode, const void *parameters, u32 param
 	ret = hci_send_raw_command(device, opcode, (u8)parameter_length, parameters, parameter_length);
 }
 
+int hci_scan_start(struct hci_dev *hdev){
+	int ret = 0;
+
+	if(hdev == NULL){
+		ret = -EINVAL;
+		return ret;
+	}
+	ret = __hci_scan_start(hdev, true);
+	return ret;
+
+}
+
+int hci_scan_stop(struct hci_dev *hdev){
+	int ret = 0;
+
+	if(hdev == NULL){
+		ret = -EINVAL;
+		return ret;
+	}
+	ret = __hci_scan_stop(hdev);
+	return ret;
+}
+
 /* hci_transport_lost: return 'true' if the HCI device isn't detected anymore by libusb, the state is usually determined after the libusb tx callback */
 int hci_transport_lost(void){
 	int ret = 0;

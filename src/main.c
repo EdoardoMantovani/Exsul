@@ -2216,6 +2216,13 @@ static int simplify_symbols(struct module *mod, struct load_info *info) {
 				if(sym_table[j].function_ptr == NULL){
 					continue;
 				}
+				/* special case: 'timer_delete' is defined also in inc/time.h, as a fix, I will manually link it with my '_timer_delete' */
+				if(strcmp(name, "timer_delete") == 0){
+					target = _timer_delete;
+					target_is_native_stub = true;
+					break;
+				}
+				/* resolve the relocation of the kernel module */
 				if (strcmp(name, sym_table[j].function_name) == 0) {
 					target = sym_table[j].function_ptr;
 					target_is_native_stub = (unsigned int)j < director.native_cb_entries;

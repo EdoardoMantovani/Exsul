@@ -239,7 +239,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 			[5] = {
 				.struct_size = 0,
 				.struct_name = "device",
-				.struct_field_num = 7,
+				.struct_field_num = 8,
 				.fields = {
 					[0] = {
 						.field_name = "coherent_dma_mask",
@@ -258,14 +258,18 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 						.field_offset = 0,
 					},
 					[4] = {
-						.field_name = "init_name",
+						.field_name = "fwnode",
 						.field_offset = 0,
 					},
 					[5] = {
-						.field_name = "kobj",
+						.field_name = "init_name",
 						.field_offset = 0,
 					},
 					[6] = {
+						.field_name = "kobj",
+						.field_offset = 0,
+					},
+					[7] = {
 						.field_name = "parent",
 						.field_offset = 0,
 					},
@@ -1818,7 +1822,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 			[26] = {
 				.struct_size = 0,
 				.struct_name = "pci_dev",
-				.struct_field_num = 37,
+				.struct_field_num = 38,
 				.fields = {
 					[0] = {
 						.field_name = "ats_cap",
@@ -1877,94 +1881,98 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 						.field_offset = 0,
 					},
 					[14] = {
-						.field_name = "ops",
+						.field_name = "msix_cap",
 						.field_offset = 0,
 					},
 					[15] = {
-						.field_name = "pasid_cap",
+						.field_name = "ops",
 						.field_offset = 0,
 					},
 					[16] = {
-						.field_name = "pasid_enabled",
+						.field_name = "pasid_cap",
 						.field_offset = 0,
 					},
 					[17] = {
-						.field_name = "pasid_features",
+						.field_name = "pasid_enabled",
 						.field_offset = 0,
 					},
 					[18] = {
-						.field_name = "pasid_no_tlp",
+						.field_name = "pasid_features",
 						.field_offset = 0,
 					},
 					[19] = {
-						.field_name = "pcie_cap",
+						.field_name = "pasid_no_tlp",
 						.field_offset = 0,
 					},
 					[20] = {
-						.field_name = "pcie_flags_reg",
+						.field_name = "pcie_cap",
 						.field_offset = 0,
 					},
 					[21] = {
-						.field_name = "physfn",
+						.field_name = "pcie_flags_reg",
 						.field_offset = 0,
 					},
 					[22] = {
-						.field_name = "pinned",
+						.field_name = "physfn",
 						.field_offset = 0,
 					},
 					[23] = {
-						.field_name = "pm_cap",
+						.field_name = "pinned",
 						.field_offset = 0,
 					},
 					[24] = {
-						.field_name = "pme_poll",
+						.field_name = "pm_cap",
 						.field_offset = 0,
 					},
 					[25] = {
-						.field_name = "pme_support",
+						.field_name = "pme_poll",
 						.field_offset = 0,
 					},
 					[26] = {
-						.field_name = "pri_cap",
+						.field_name = "pme_support",
 						.field_offset = 0,
 					},
 					[27] = {
-						.field_name = "pri_enabled",
+						.field_name = "pri_cap",
 						.field_offset = 0,
 					},
 					[28] = {
-						.field_name = "rebar_cap",
+						.field_name = "pri_enabled",
 						.field_offset = 0,
 					},
 					[29] = {
-						.field_name = "resource",
+						.field_name = "rebar_cap",
 						.field_offset = 0,
 					},
 					[30] = {
-						.field_name = "revision",
+						.field_name = "resource",
 						.field_offset = 0,
 					},
 					[31] = {
-						.field_name = "rom_base_reg",
+						.field_name = "revision",
 						.field_offset = 0,
 					},
 					[32] = {
-						.field_name = "subsystem_device",
+						.field_name = "rom_base_reg",
 						.field_offset = 0,
 					},
 					[33] = {
-						.field_name = "subsystem_vendor",
+						.field_name = "subsystem_device",
 						.field_offset = 0,
 					},
 					[34] = {
-						.field_name = "untrusted",
+						.field_name = "subsystem_vendor",
 						.field_offset = 0,
 					},
 					[35] = {
-						.field_name = "vendor",
+						.field_name = "untrusted",
 						.field_offset = 0,
 					},
 					[36] = {
+						.field_name = "vendor",
+						.field_offset = 0,
+					},
+					[37] = {
 						.field_name = "wakeup_prepared",
 						.field_offset = 0,
 					},

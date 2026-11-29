@@ -2244,8 +2244,8 @@ static void hci_cmd_sync_init(struct hci_dev *hdev){
 	mutex_init(&hdev->unregister_lock, "unregister_lock", NULL);
 }
 
-/* hci_scan_start: start a bluetooth scan */
-static int hci_scan_start(struct hci_dev *hdev, bool active){
+/* __hci_scan_start: start a bluetooth scan */
+static int __hci_scan_start(struct hci_dev *hdev, bool active){
 	int ret = 0;
 	struct sk_buff *skb = NULL;
 	struct le_scan_params params = {
@@ -2275,8 +2275,8 @@ static int hci_scan_start(struct hci_dev *hdev, bool active){
 	return ret;
 }
 
-/* hci_scan_stop: stop an ongoing bluetooth scan */
-static int hci_scan_stop(struct hci_dev *hdev){
+/* __hci_scan_stop: stop an ongoing bluetooth scan */
+static int __hci_scan_stop(struct hci_dev *hdev){
 	int ret = 0;
 	struct sk_buff *skb = NULL;
 	struct le_scan_enable enable = {
