@@ -26,6 +26,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args){
 		precision = -1;
 		len_mod = 0;
 		spec = 0;
+		number = false;
 
 		if(*p != 37){
 			if(buf != NULL && size != 0 && pos + 1 < size){

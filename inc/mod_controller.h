@@ -1,3 +1,7 @@
+/* Made by Edoardo Mantovani, main header for defining the context struct of Exsul */
+/* fast_struct_size: when we need to allocate a struct that is defined only from the offset in Build.pl, we need to know its size too, this struct
+ * contains the size of every "undefined struct", the sizes are populated in 'collect_sizes'
+ */
 struct fast_struct_size {
 	u16 file;
 	u16 inode;
@@ -28,6 +32,17 @@ struct fast_struct_size {
 	u16 cfg80211_chan_def;
 	u16 ieee80211_chanctx_conf;
 	u16 pci_dev;
+};
+
+/* bus_selector: main struct used for selecting a pci/usb device */
+struct bus_selector {
+        u16 vid;
+        u16 pid;
+        u8 bus;
+        u8 ports[8];
+        u8 port_count;
+        char serial[64];
+        bool valid;
 };
 
 struct exsul_scan_result {
@@ -76,7 +91,6 @@ struct module_controller {
 
 	/* special flag which permits to search for the vid/pid of the 'DISK' version of the usb dongles */
 	bool enable_usb_disk_search;
-
         int libusb_ret;
 
 	/* socket file handler used for the standalone ELF ipc */
@@ -100,12 +114,12 @@ struct module_controller {
 	/* lock used for the hashtable add/removal of an item */
 	pthread_mutex_t rhashtable_lock;
 
-        /* libusb data, use only 1 device handler for an entire application */
-        libusb_context *usb_ctx;
-        libusb_device_handle *usb_dev;
+	/* libusb data, use only 1 device handler for an entire application */
+	libusb_context *usb_ctx;
+	/* libusb handler pointer to the opened usb device which is used by the kernel module */
+	libusb_device_handle *usb_dev;
 	/* pointers to the 'usb_device' structs allocated for the 'probe' callback */
 	void *usb_device_ptr;
-
 	/* backup args used for running the 'xxx_driver_init' function */
 	struct usb_interface *usb_interface;
 	struct usb_device_id *usb_device_id;
@@ -162,6 +176,11 @@ struct module_controller {
 	void *usb_table_ptr;
 	int usb_table_size;
 
+	/* used for selecting an usb/pci device for being targeted by our loaded kernel module */
+	union {
+		struct bus_selector usb_selector;
+		struct bus_selector pci_selector;
+	};
 	u8 **envp;
 	/* base pointer of the region header mapped in memory, used for creating the userspace independent executable */
 	u8 segments_in_memory;

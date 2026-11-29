@@ -12,7 +12,7 @@ struct runtime_struct_layout {
 
 struct runtime_struct {
 	int compilation_time_generated_structs;
-	struct runtime_struct_layout structs[40 + 1];
+	struct runtime_struct_layout structs[41 + 1];
 };
 
 OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
@@ -328,7 +328,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 			[8] = {
 				.struct_size = 0,
 				.struct_name = "file",
-				.struct_field_num = 3,
+				.struct_field_num = 4,
 				.fields = {
 					[0] = {
 						.field_name = "f_flags",
@@ -340,6 +340,10 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 					[2] = {
 						.field_name = "f_pos",
+						.field_offset = 0,
+					},
+					[3] = {
+						.field_name = "private_data",
 						.field_offset = 0,
 					},
 				},
@@ -1799,9 +1803,13 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 			[25] = {
 				.struct_size = 0,
 				.struct_name = "pci_bus",
-				.struct_field_num = 1,
+				.struct_field_num = 2,
 				.fields = {
 					[0] = {
+						.field_name = "node",
+						.field_offset = 0,
+					},
+					[1] = {
 						.field_name = "ops",
 						.field_offset = 0,
 					},
@@ -1984,7 +1992,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 			[28] = {
 				.struct_size = 0,
 				.struct_name = "pci_ops",
-				.struct_field_num = 3,
+				.struct_field_num = 4,
 				.fields = {
 					[0] = {
 						.field_name = "map_bus",
@@ -1995,6 +2003,10 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 						.field_offset = 0,
 					},
 					[2] = {
+						.field_name = "remove_bus",
+						.field_offset = 0,
+					},
+					[3] = {
 						.field_name = "write",
 						.field_offset = 0,
 					},
@@ -2064,6 +2076,25 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 				},
 			},
 			[30] = {
+				.struct_size = 0,
+				.struct_name = "scatterlist",
+				.struct_field_num = 3,
+				.fields = {
+					[0] = {
+						.field_name = "length",
+						.field_offset = 0,
+					},
+					[1] = {
+						.field_name = "offset",
+						.field_offset = 0,
+					},
+					[2] = {
+						.field_name = "page_link",
+						.field_offset = 0,
+					},
+				},
+			},
+			[31] = {
 				.struct_size = 0,
 				.struct_name = "sk_buff",
 				.struct_field_num = 54,
@@ -2286,7 +2317,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[31] = {
+			[32] = {
 				.struct_size = 0,
 				.struct_name = "sk_buff_head",
 				.struct_field_num = 3,
@@ -2305,7 +2336,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[32] = {
+			[33] = {
 				.struct_size = 0,
 				.struct_name = "skb_shared_info",
 				.struct_field_num = 3,
@@ -2324,7 +2355,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[33] = {
+			[34] = {
 				.struct_size = 0,
 				.struct_name = "sock",
 				.struct_field_num = 2,
@@ -2339,7 +2370,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[34] = {
+			[35] = {
 				.struct_size = 0,
 				.struct_name = "urb",
 				.struct_field_num = 21,
@@ -2430,7 +2461,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[35] = {
+			[36] = {
 				.struct_size = 0,
 				.struct_name = "usb_device",
 				.struct_field_num = 8,
@@ -2469,7 +2500,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[36] = {
+			[37] = {
 				.struct_size = 0,
 				.struct_name = "usb_driver",
 				.struct_field_num = 5,
@@ -2496,7 +2527,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[37] = {
+			[38] = {
 				.struct_size = 0,
 				.struct_name = "usb_interface",
 				.struct_field_num = 8,
@@ -2535,7 +2566,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[38] = {
+			[39] = {
 				.struct_size = 0,
 				.struct_name = "wiphy",
 				.struct_field_num = 34,
@@ -2678,7 +2709,7 @@ OFFSET_TABLE_SECTION static struct runtime_struct runtime_generated_structs = {
 					},
 				},
 			},
-			[39] = {
+			[40] = {
 				.struct_size = 0,
 				.struct_name = "wireless_dev",
 				.struct_field_num = 1,

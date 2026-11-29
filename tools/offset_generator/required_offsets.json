@@ -22,7 +22,7 @@
 		},
 		{
 			"name":"device",
-			"fields": ["bus", "class", "dma_mask", "driver", "init_name", "kobj"]
+			"fields": ["coherent_dma_mask", "dma_mask", "driver", "driver_data", "init_name", "kobj", "parent"]
 		},
 		{
 			"name":"device_driver",
@@ -34,11 +34,7 @@
 		},
 		{
 			"name":"file",
-			"fields": ["f_flags", "f_inode", "f_pos"]
-		},
-		{
-			"name":"inode",
-			"fields": ["i_size"]
+			"fields": ["f_flags", "f_inode", "f_pos", "private_data"]
 		},
 		{
 			"name":"hci_conn",
@@ -46,7 +42,7 @@
 		},
 		{
 			"name":"hci_dev",
-			"fields": ["accept_list", "adv_instance_cnt", "adv_instance_expire", "adv_instance_timeout", "adv_instances", "adv_tx_power", "advmon_allowlist_duration", "advmon_no_filter_duration", "auth_payload_timeout", "blocked_keys", "classify_pkt_type", "close", "cmd_q", "cmd_sync_cancel_work", "cmd_sync_work", "cmd_sync_work_list", "cmd_sync_work_lock", "cmd_timer", "cmd_work", "conn_flags", "conn_hash", "conn_info_max_age", "conn_info_min_age", "cur_adv_instance", "def_le_autoconnect_timeout", "def_multi_adv_rotation_duration", "def_page_scan_int", "def_page_scan_type", "def_page_scan_window", "dev", "dev_flags", "discov_interleaved_timeout", "discovery", "dump", "enable_advmon_interleave_scan", "error_reset", "esco_type", "flags", "fw_info", "hci_drv", "hw_info", "identity_resolving_keys", "inq_tx_power", "interleave_scan", "io_capability", "le_accept_list", "le_adv_channel_map", "le_adv_max_interval", "le_adv_min_interval", "le_conn_latency", "le_conn_max_interval", "le_conn_min_interval", "le_conn_params", "le_def_tx_len", "le_def_tx_time", "le_max_key_size", "le_max_rx_len", "le_max_rx_time", "le_max_tx_len", "le_max_tx_time", "le_min_key_size", "le_num_of_adv_sets", "le_resolv_list", "le_rx_def_phys", "le_scan_disable", "le_scan_int_adv_monitor", "le_scan_int_connect", "le_scan_int_discovery", "le_scan_int_suspend", "le_scan_interval", "le_scan_window", "le_scan_window_adv_monitor", "le_scan_window_connect", "le_scan_window_discovery", "le_scan_window_suspend", "le_supv_timeout", "le_tx_def_phys", "link_keys", "link_mode", "list", "local_codecs", "lock", "long_term_keys", "manufacturer", "max_le_tx_power", "mesh_pending", "mgmt_pending", "mgmt_pending_lock", "min_enc_key_size", "min_le_tx_power", "monitored_devices", "name", "ncmd_timer", "num_iac", "open", "pend_le_conns", "pend_le_reports", "pkt_type", "power_off", "power_on", "promisc", "quirk_flags", "raw_q", "reenable_adv_work", "reject_list", "remote_oob_data", "req_lock", "req_result", "req_rsp", "req_skb", "req_status", "req_wait_q", "req_workqueue", "rpa_timeout", "rx_q", "rx_work", "send", "sent_cmd", "setup", "sniff_max_interval", "sniff_min_interval", "tx_work", "unregister_lock", "uuids", "wakeup", "workqueue"]
+			"fields": ["accept_list", "adv_instance_cnt", "adv_instance_timeout", "adv_instances", "adv_tx_power", "advmon_allowlist_duration", "advmon_no_filter_duration", "auth_payload_timeout", "blocked_keys", "classify_pkt_type", "close", "cmd_cnt", "cmd_q", "cmd_sync_work", "cmd_sync_work_list", "cmd_sync_work_lock", "cmd_timer", "cmd_work", "conn_flags", "conn_hash", "conn_info_max_age", "conn_info_min_age", "cur_adv_instance", "def_le_autoconnect_timeout", "def_multi_adv_rotation_duration", "def_page_scan_int", "def_page_scan_type", "def_page_scan_window", "dev", "dev_flags", "discov_interleaved_timeout", "discovery", "dump", "enable_advmon_interleave_scan", "error_reset", "esco_type", "flags", "fw_info", "hci_drv", "hw_info", "identity_resolving_keys", "inq_tx_power", "io_capability", "le_accept_list", "le_adv_channel_map", "le_adv_max_interval", "le_adv_min_interval", "le_conn_latency", "le_conn_max_interval", "le_conn_min_interval", "le_conn_params", "le_def_tx_len", "le_def_tx_time", "le_max_key_size", "le_max_rx_len", "le_max_rx_time", "le_max_tx_len", "le_max_tx_time", "le_min_key_size", "le_num_of_adv_sets", "le_resolv_list", "le_rx_def_phys", "le_scan_int_adv_monitor", "le_scan_int_connect", "le_scan_int_discovery", "le_scan_int_suspend", "le_scan_interval", "le_scan_window", "le_scan_window_adv_monitor", "le_scan_window_connect", "le_scan_window_discovery", "le_scan_window_suspend", "le_supv_timeout", "le_tx_def_phys", "link_keys", "link_mode", "list", "local_codecs", "lock", "long_term_keys", "manufacturer", "max_le_tx_power", "mesh_pending", "mgmt_pending", "mgmt_pending_lock", "min_enc_key_size", "min_le_tx_power", "monitored_devices", "name", "ncmd_timer", "num_iac", "open", "pend_le_conns", "pend_le_reports", "pkt_type", "post_init", "power_off", "power_on", "promisc", "quirk_flags", "raw_q", "reject_list", "remote_oob_data", "req_lock", "req_result", "req_rsp", "req_skb", "req_status", "req_wait_q", "req_workqueue", "rpa_timeout", "rx_q", "rx_work", "send", "sent_cmd", "setup", "shutdown", "sniff_max_interval", "sniff_min_interval", "tx_work", "unregister_lock", "uuids", "wakeup", "workqueue"]
 		},
 		{
 			"name":"ieee80211_bss_conf",
@@ -85,6 +81,10 @@
 			"fields": ["aid", "ap_addr", "arp_addr_cnt", "assoc", "idle", "ssid", "ssid_len"]
 		},
 		{
+			"name":"inode",
+			"fields": ["i_size"]
+		},
+		{
 			"name":"module",
 			"fields": ["core_kallsyms", "crcs", "ctors", "dyndbg_info", "extable", "gpl_crcs", "gpl_syms", "init", "kallsyms", "kp", "mem", "name", "noinstr_text_size", "noinstr_text_start", "num_ctors", "num_exentries", "num_gpl_syms", "num_kp", "num_syms", "percpu", "state", "syms"]
 		},
@@ -101,12 +101,32 @@
 			"fields": ["state"]
 		},
 		{
+			"name":"pci_bus",
+			"fields": ["node", "ops"]
+		},
+		{
+			"name":"pci_dev",
+			"fields": ["ats_cap", "ats_enabled", "ats_stu", "bus", "cfg_size", "class", "dev", "devfn", "device", "driver", "eetlp_prefix_max", "irq", "is_busmaster", "is_virtfn", "ops", "pasid_cap", "pasid_enabled", "pasid_features", "pasid_no_tlp", "pcie_cap", "pcie_flags_reg", "physfn", "pinned", "pm_cap", "pme_poll", "pme_support", "pri_cap", "pri_enabled", "rebar_cap", "resource", "revision", "rom_base_reg", "subsystem_device", "subsystem_vendor", "untrusted", "vendor", "wakeup_prepared"]
+		},
+		{
+			"name":"pci_driver",
+			"fields": ["id_table", "probe", "remove"]
+		},
+		{
+			"name":"pci_ops",
+			"fields": ["map_bus", "read", "remove_bus", "write"]
+		},
+		{
 			"name":"rate_info",
 			"fields": ["bitrate", "bw", "count", "eht_gi", "eht_ru_alloc", "flags", "he_dcm", "he_gi", "he_ru_alloc", "idx", "legacy", "mcs", "n_bonded_ch", "nss"]
 		},
 		{
+			"name":"scatterlist",
+			"fields": ["length", "offset", "page_link"]
+		},
+		{
 			"name":"sk_buff",
-			"fields": ["_skb_refdst", "active_extensions", "alloc_cpu", "cb", "cloned", "csum", "csum_offset", "csum_start", "data", "data_len", "destructor", "dev", "dst", "dst_pending_confirm", "end", "extensions", "fclone", "hash", "hdr_len", "head", "head_frag", "inner_ipproto", "inner_mac_header", "inner_network_header", "inner_protocol", "inner_protocol_type", "inner_transport_header", "ip_summed", "len", "list", "mac_header", "network_header", "next", "nohdr", "peeked", "pfmemalloc", "pkt_type", "priority", "protocol", "queue_mapping", "reserved_tailroom", "sk", "slow_gro", "tail", "transport_header", "truesize", "tstamp", "tstamp_type", "unreadable", "users", "wifi_acked", "wifi_acked_valid", "x"]
+			"fields": ["_skb_refdst", "active_extensions", "alloc_cpu", "cb", "cloned", "csum", "csum_offset", "csum_start", "data", "data_len", "destructor", "dev", "dst", "dst_pending_confirm", "end", "extensions", "fclone", "hash", "hdr_len", "head", "head_frag", "inner_ipproto", "inner_mac_header", "inner_network_header", "inner_protocol", "inner_protocol_type", "inner_transport_header", "ip_summed", "len", "list", "mac_header", "mac_len", "network_header", "next", "nohdr", "peeked", "pfmemalloc", "pkt_type", "pp_recycle", "priority", "protocol", "queue_mapping", "reserved_tailroom", "sk", "slow_gro", "tail", "transport_header", "truesize", "tstamp", "tstamp_type", "unreadable", "users", "wifi_acked", "wifi_acked_valid"]
 		},
 		{
 			"name":"sk_buff_head",
@@ -121,12 +141,8 @@
 			"fields": ["sk_refcnt", "sk_wmem_alloc"]
 		},
 		{
-			"name":"task_struct",
-			"fields": ["__state", "cond", "lock", "should_stop", "started"]
-		},
-		{
 			"name":"urb",
-			"fields": ["actual_length", "anchor", "anchor_list", "complete", "dev", "ep", "hcpriv", "kref", "pipe", "reject", "status", "transfer_buffer", "transfer_buffer_length", "transfer_dma", "transfer_flags", "urb_list", "use_count"]
+			"fields": ["actual_length", "anchor", "anchor_list", "complete", "dev", "ep", "error_count", "hcpriv", "iso_frame_desc", "kref", "number_of_packets", "pipe", "reject", "setup_packet", "status", "transfer_buffer", "transfer_buffer_length", "transfer_dma", "transfer_flags", "urb_list", "use_count"]
 		},
 		{
 			"name":"usb_device",
@@ -134,11 +150,11 @@
 		},
 		{
 			"name":"usb_driver",
-			"fields": ["disconnect", "id_table", "name", "probe"]
+			"fields": ["disconnect", "driver", "id_table", "name", "probe"]
 		},
 		{
 			"name":"usb_interface",
-			"fields": ["altsetting", "cur_altsetting", "dev", "num_altsetting", "reset_ws"]
+			"fields": ["altsetting", "condition", "cur_altsetting", "dev", "num_altsetting", "reset_ws", "wireless_status", "wireless_status_work"]
 		},
 		{
 			"name":"wiphy",

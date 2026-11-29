@@ -41,7 +41,6 @@ int hci_register_dev(struct hci_dev *hdev){
 	director.hci_stopping = false;
 	director.hci_setup_complete = false;
 	director.hci_setup_status = -EINPROGRESS;
-	list_add_tail(&hdev->list, &director.hci_dev_list);
 	pthread_mutex_unlock(&director.hci_state_lock);
 	if (test_bit(HCI_QUIRK_RAW_DEVICE, hdev->quirk_flags)){
 		set_bit(HCI_UNCONFIGURED, hdev->dev_flags);

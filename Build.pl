@@ -2,7 +2,7 @@
 
 # Made by Edoardo Mantovani, 2026
 # Exsul build script
-# version 2.6.0 (23 november 2026)
+# version 2.7.1 (29 november 2026)
 
 use strict;
 use warnings;
@@ -163,6 +163,7 @@ my %struct_whitelist = (
 	"file"			=> "file",
 	"inode"			=> "inode",
 	"skb"			=> "sk_buff",
+	"scatterlist"		=> "scatterlist",
 	"skb_info"		=> "skb_shared_info",
 	"mod"			=> "module",
 	"wiphy"			=> "wiphy",
@@ -288,6 +289,13 @@ my %field_ctype = (
 		"reserved_tailroom"     		=> "unsigned int",
 		"destructor"            		=> "void *",
 		"users"					=> "refcount_t",
+	},
+	scatterlist => {
+		"page_link"				=> "unsigned long",
+		"offset"				=> "unsigned int",
+		"length"				=> "unsigned int",
+		"dma_length"				=> "unsigned int",
+		"dma_flags"				=> "unsigned int",
 	},
 	sk_buff_head => {
 		"next"					=> "struct sk_buff *",

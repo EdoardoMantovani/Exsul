@@ -575,6 +575,7 @@ static void *worker_thread(void *arg){
 			}
 			pthread_mutex_unlock(&director.usb_io_lock);
 			if (work_func != NULL && (uintptr_t)work_func > 4096){
+				fflush(stdout);
 				work_func(work);
 			}
 			pthread_mutex_lock(&wq->lock);

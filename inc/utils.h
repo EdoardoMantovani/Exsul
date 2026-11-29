@@ -92,6 +92,10 @@
 
 #define ARRAY_SIZE(array)	(sizeof(array)/sizeof(array[0]))
 
+/* Keep unconverted code working */
+#define radix_tree_root		xarray
+#define radix_tree_node		xa_node
+
 #define __cmp_op_min <
 #define __cmp_op_max >
 

@@ -61,6 +61,18 @@
 #define URB_DMA_SG_COMBINED	0x00400000	/* S-G entries were combined */
 #define URB_ALIGNED_TEMP_BUFFER	0x00800000	/* Temp buffer was alloc'd */
 
+#define USB_DEVICE_ID_MATCH_VENDOR              0x0001
+#define USB_DEVICE_ID_MATCH_PRODUCT             0x0002
+#define USB_DEVICE_ID_MATCH_DEV_LO              0x0004
+#define USB_DEVICE_ID_MATCH_DEV_HI              0x0008
+#define USB_DEVICE_ID_MATCH_DEV_CLASS           0x0010
+#define USB_DEVICE_ID_MATCH_DEV_SUBCLASS        0x0020
+#define USB_DEVICE_ID_MATCH_DEV_PROTOCOL        0x0040
+#define USB_DEVICE_ID_MATCH_INT_CLASS           0x0080
+#define USB_DEVICE_ID_MATCH_INT_SUBCLASS        0x0100
+#define USB_DEVICE_ID_MATCH_INT_PROTOCOL        0x0200
+#define USB_DEVICE_ID_MATCH_INT_NUMBER          0x0400
+
 #define usb_put_urb		usb_free_urb
 
 enum usb_interface_condition {
@@ -76,20 +88,20 @@ enum usb_wireless_status {
 	USB_WIRELESS_STATUS_CONNECTED,
 };
 
+/* usb_device_selection: the big problem I am experiencing is caused from the Bluetooth card in my computer, I cannot select other USB bluetooth devices because
+ * the installed card is always chosen as a first device, for bypassing this problem, a new command called "select" permits to store the candidate USB/PCIe device to use,
+ * this struct ('usb_device_selection') just contains the data of the 'select' command */
+struct usb_device_selection {
+	u8 bus;
+	u8 address;
+	u8 ports[8];
+	u8 port_count;
+	u16 vid;
+	u16 pid;
+	bool selected;
+};
+
 struct usb_device;
-
-#define USB_DEVICE_ID_MATCH_VENDOR		0x0001
-#define USB_DEVICE_ID_MATCH_PRODUCT		0x0002
-#define USB_DEVICE_ID_MATCH_DEV_LO		0x0004
-#define USB_DEVICE_ID_MATCH_DEV_HI		0x0008
-#define USB_DEVICE_ID_MATCH_DEV_CLASS		0x0010
-#define USB_DEVICE_ID_MATCH_DEV_SUBCLASS	0x0020
-#define USB_DEVICE_ID_MATCH_DEV_PROTOCOL	0x0040
-#define USB_DEVICE_ID_MATCH_INT_CLASS		0x0080
-#define USB_DEVICE_ID_MATCH_INT_SUBCLASS	0x0100
-#define USB_DEVICE_ID_MATCH_INT_PROTOCOL	0x0200
-#define USB_DEVICE_ID_MATCH_INT_NUMBER		0x0400
-
 struct usb_device_id {
 	/* which fields to match against? */
 	__u16		match_flags;
@@ -149,9 +161,9 @@ struct usb_host_endpoint {
 	struct usb_eusb2_isoc_ep_comp_descriptor eusb2_isoc_ep_comp;
 	struct list_head urb_list;
 	void *hcpriv;
-	struct ep_device *ep_dev;	/* For sysfs info */
+	struct ep_device *ep_dev; /* For sysfs info */
 
-	unsigned char *extra;   /* Extra descriptors */
+	unsigned char *extra; /* Extra descriptors */
 	int extralen;
 	int enabled;
 	int streams;
@@ -159,7 +171,7 @@ struct usb_host_endpoint {
 
 struct usb_iso_packet_descriptor {
 	unsigned int offset;
-	unsigned int length;		/* expected length */
+	unsigned int length; /* expected length */
 	unsigned int actual_length;
 	int status;
 };
@@ -176,7 +188,7 @@ struct usb_host_interface {
 	 */
 	struct usb_host_endpoint *endpoint;
 
-	char *string;		/* iInterface string, if present */
+	char *string; /* iInterface string, if present */
 };
 
 /*
@@ -292,8 +304,8 @@ struct usb_submit {
  * all its interfaces.
  */
 struct usb_host_config {
-	struct usb_config_descriptor	desc;
-	char *string;		/* iConfiguration string, if present */
+	struct usb_config_descriptor desc;
+	char *string; /* iConfiguration string, if present */
 
 	/* List of any Interface Association Descriptors in this configuration. */
 	struct usb_interface_assoc_descriptor *intf_assoc[USB_MAXIADS];
@@ -322,6 +334,37 @@ static int usb_anchor_check_wakeup(struct usb_anchor *anchor){
 	if(anchor->suspend_wakeups == 0 && list_empty(&anchor->urb_list)){
 		ret = true;
 	}
+	return ret;
+}
+
+static bool usb_selector_matches(libusb_device *device, const struct libusb_device_descriptor *desc){
+	int ret = 0;
+	u8 ports[8] = {};
+	int port_count = 0;
+	struct bus_selector *selector = NULL;
+
+	selector = &director.usb_selector;
+	if(selector->valid == false){
+		ret = true;
+		return ret;
+	}
+	/* check if the pid/vid matches */
+	if(desc->idVendor != selector->vid || desc->idProduct != selector->pid){
+		ret = false;
+		return ret;
+	}
+	if(selector->port_count != 0){
+		if(libusb_get_bus_number(device) != selector->bus){
+			return false;
+		}
+
+		port_count = libusb_get_port_numbers(device, ports, sizeof(ports));
+		/* check also the open port and compare them with the actual target usb device */
+		if(port_count != selector->port_count || memcmp(ports, selector->ports, port_count) != 0){
+			return false;
+		}
+	}
+	ret = true;
 	return ret;
 }
 

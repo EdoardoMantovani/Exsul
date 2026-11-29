@@ -276,6 +276,9 @@ typedef _Atomic(unsigned int) atomic_uint;
 /* total number of available symbols entries */
 #define SYM_ENTRIES			4096
 
+/* length of the firmware file path */
+#define FW_PATH_LEN			64
+
 /* path for the firmware files, this will be used mainly in Linux, for Windows expect a local folder */
 #define DEFAULT_FW_PATH			"/lib/firmware/"
 
@@ -991,6 +994,11 @@ struct timer_list {
 	unsigned long		expires;
 	void			(*function)(struct timer_list *);
 	u32			flags;
+};
+
+struct timespec64 {
+	s64	tv_sec;	 /* seconds */
+	long	tv_nsec; /* nanoseconds */
 };
 
 struct rb_node {

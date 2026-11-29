@@ -56,7 +56,7 @@ typedef unsigned char *sk_buff_data_t;
 #define skb_shinfo(SKB)			((struct skb_shared_info *)(skb_end_pointer(SKB)))
 #define skb_uarg(SKB)			((struct ubuf_info *)(skb_shinfo(SKB)->destructor_arg))
 
-#define kfree_skb			__kfree_skb
+#define kfree_skb			consume_skb
 #define alloc_skb(size, priority)	__alloc_skb(size, priority, 0, 0)
 #define dev_alloc_skb(length)		__netdev_alloc_skb(NULL, length, GFP_ATOMIC)
 
@@ -2182,6 +2182,91 @@ static inline __wsum lco_csum(struct sk_buff *skb){
 	 * adjustment filled in by caller) and return result.
 	 */
 	return csum_partial(l4_hdr, csum_start - l4_hdr, partial);
+}
+
+static inline void sg_set_buf(struct scatterlist *sg, const void *buffer, unsigned int length){
+	int ret = 0;
+	uintptr_t page = 0;
+	uintptr_t address = 0;
+
+	address = (uintptr_t)buffer;
+	page = address & ~(director.page_size - 1);
+
+	sg->page_link = page | (sg->page_link & 0x3);
+	sg->offset = address - page;
+	sg->length = length;
+}
+
+static int __skb_to_sgvec(struct sk_buff *skb, struct scatterlist *sg, int offset, int len, unsigned int recursion_level){
+	int ret = 0;
+	int end = 0;
+	int copy = 0;
+	int start = 0;
+	int entries = 0;
+	skb_frag_t *frag = NULL;
+	struct sk_buff *frag_skb = NULL;
+
+	if(skb == NULL || sg == NULL || offset < 0 || len < 0 ||
+	   offset + len > skb->len){
+		ret = -EINVAL;
+		return ret;
+	}
+
+	start = skb_headlen(skb);
+	if(offset < start){
+		copy = min(len, start - offset);
+		#if 0
+		sg_set_buf(&sg[entries++], skb->data + offset, copy);
+		#endif
+		offset += copy;
+		len -= copy;
+	}
+
+	for(int i = 0; len > 0 && i < skb_shinfo(skb)->nr_frags; i++){
+		frag = &skb_shinfo(skb)->frags[i];
+		end = start + skb_frag_size(frag);
+		if(offset < end){
+			copy = min(len, end - offset);
+			#if 0
+			sg_set_buf(&sg[entries++],
+				   (u8 *)skb_frag_address(frag) +
+				   offset - start, copy);
+			#endif
+			offset += copy;
+			len -= copy;
+		}
+		start = end;
+	}
+
+	for(frag_skb = skb_shinfo(skb)->frag_list; len > 0 && frag_skb != NULL; frag_skb = frag_skb->next){
+		end = start + frag_skb->len;
+		if(offset < end){
+			if(recursion_level >= 24){
+				ret = -EMSGSIZE;
+				return ret;
+			}
+			copy = min(len, end - offset);
+			#if 0
+			ret = __skb_to_sgvec(frag_skb, &sg[entries],
+					     offset - start, copy,
+					     recursion_level + 1);
+			#endif
+			if(ret < 0){
+				return ret;
+			}
+			entries += ret;
+			offset += copy;
+			len -= copy;
+		}
+		start = end;
+	}
+
+	if(len != 0){
+		ret = -EINVAL;
+		return ret;
+	}
+	ret = entries;
+	return ret;
 }
 
 /* place here also the 'sock' functions */

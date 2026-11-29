@@ -54,6 +54,7 @@ struct netdev_hw_addr_list;
 
 struct tso_t;
 struct sk_buff;
+struct scatterlist;
 struct sk_buff_head;
 struct skb_seq_state;
 

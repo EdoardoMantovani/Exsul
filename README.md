@@ -233,6 +233,15 @@ sigabort_crash.bin # for sigabort events where memory cannot be allocated
 ## Standalone Executable
 
 
+## Running btusb under Exsul
+
+Since version 2.7.0, Exsul permit also to run USB Bluetooth devices, this is a big achievment because
+the vast majority of the bluetooth hardware uses the USB bus, the command line for starting Exsul for btusb.ko is:
+```text
+sudo ./bin/exsul btintel.ko btmtk.ko btrtl.ko btusb.ko
+```
+The order of the modules is very important!
+
 ## Current Limitations
 
 - Correct structure offsets are critical; wrong offsets usually become memory corruption or invalid callback calls.

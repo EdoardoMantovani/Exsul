@@ -105,8 +105,10 @@ int usb_submit_urb(struct urb *urb, int mem_flags){
 		ret = 0;
 		return ret;
 	}
-	printf("[!] usb_submit_urb: libusb_submit_transfer failed: %s (%d), transfer=%p pipe=0x%08x\n",
-	       libusb_error_name(ret), ret, transfer, pipe);
+	/* tmp debugging code */
+	#ifdef ENABLE_DBG_PRINT
+	printf("[!] usb_submit_urb: libusb_submit_transfer failed: %s (%d), transfer=%p pipe=0x%08x\n", libusb_error_name(ret), ret, transfer, pipe);
+	#endif
 	usb_transfer_note_complete();
 	urb->hcpriv = NULL;
 	atomic_fetch_sub_explicit(&urb->use_count, 1, memory_order_relaxed);

@@ -22,6 +22,8 @@ enum {
 	DRV_CMD_SET,
 	DRV_CMD_GET,
 	DRV_CMD_OPS,
+	DRV_CMD_LIST,
+	DRV_CMD_SELECT,
 };
 
 /* protocol types FOR 'exsul_protocol_hdr' */
@@ -900,6 +902,9 @@ int detect_usb_device(const struct usb_device_id *id_table, struct usb_interface
 		if(libusb_get_device_descriptor(device, &desc) < 0){
 			continue;
 		}
+		if(usb_selector_matches(device, &desc) == false){
+			continue;
+		}
 		ret = libusb_get_active_config_descriptor(device, &config);
 		if(ret < 0){
 			ret = libusb_get_config_descriptor(device, 0, &config);
@@ -1056,6 +1061,7 @@ static Dwarf_Unsigned dwarf_get_member_offset(Dwarf_Debug dbg, Dwarf_Die member_
 	return offset;
 }
 
+/* dwarf_search_field_recursive: given a DWARF representation of a struct, scan every leaf for identifying its field and their offsets */
 static int dwarf_search_field_recursive(unsigned char *field_input_name, Dwarf_Debug dbg, Dwarf_Die struct_die, unsigned int base_offset){
 	int ret = 0;
 	int nested = 0;
@@ -1077,10 +1083,10 @@ static int dwarf_search_field_recursive(unsigned char *field_input_name, Dwarf_D
 		return ret;
 	}
 	cur = child;
-
 	for (;;) {
 		tag = 0;
 		ret = dwarf_tag(cur, &tag, &err);
+		/* scan for every leaf of the dwarf struct-tree */
 		if (ret == DW_DLV_OK && tag == DW_TAG_member) {
 			member_off = (unsigned int)dwarf_get_member_offset(dbg, cur);
 
@@ -1088,13 +1094,13 @@ static int dwarf_search_field_recursive(unsigned char *field_input_name, Dwarf_D
 			ret = dwarf_diename(cur, &field_name, &err);
 
 			if (ret == DW_DLV_OK && field_name && strcmp(field_name, (char *)field_input_name) == 0) {
-				/* Found the named field */
+				/* found the named field */
 				dwarf_dealloc(dbg, cur, DW_DLA_DIE);
 				return (int)(base_offset + member_off);
 			}
 
 			if (ret != DW_DLV_OK || !field_name) {
-				/* Anonymous member: resolve its type and recurse */
+				/* anonymous member: resolve its type and recurse */
 				Dwarf_Attribute type_attr = 0;
 				if (dwarf_attr(cur, DW_AT_type, &type_attr, &err) == DW_DLV_OK) {
 					Dwarf_Off type_off = 0;
@@ -1126,7 +1132,6 @@ static int dwarf_search_field_recursive(unsigned char *field_input_name, Dwarf_D
 		}
 		cur = sib;
 	}
-
 	ret = -ENOENT;
 	return ret;
 }
@@ -1300,6 +1305,7 @@ int dwarf_loader_parser(unsigned char *struct_to_search, unsigned char *field_to
 	return ret;
 }
 
+/* dwarf_populate_layout: function used for associating every field in 'runtime_generated_structs' created at runtime with the value obtained by the DWARF metadata */
 static void dwarf_populate_layout(Dwarf_Debug dbg, Dwarf_Die die, struct runtime_struct *runtime_structs){
 	int ret = 0;
 	Dwarf_Half tag = 0;
@@ -1346,10 +1352,10 @@ static void dwarf_populate_layout(Dwarf_Debug dbg, Dwarf_Die die, struct runtime
 }
 #endif
 
+/* dwarf_layouts_complete: return true if the fields completion for a certain struct is 0 (it means that there are no more fields to add) */
 static bool dwarf_layouts_complete(struct runtime_struct *runtime_structs){
 	for(unsigned int i = 0; i < ARRAY_SIZE(runtime_structs->structs); i++){
-		if(runtime_structs->structs[i].struct_field_num != 0 &&
-		   runtime_structs->structs[i].struct_size <= 0){
+		if(runtime_structs->structs[i].struct_field_num != 0 && runtime_structs->structs[i].struct_size <= 0){
 			return false;
 		}
 	}
@@ -4541,7 +4547,6 @@ int drv_cmd_ops(struct module_controller *__director, char *argv[], int num_args
 	}
 
 	ops_req = argv[1];
-
 	ops = __director->ieee80211_ops;
 	if(ops == NULL){
 		cfg_ops = __director->cfg80211_ops;
@@ -5082,6 +5087,127 @@ int drv_cmd_ops(struct module_controller *__director, char *argv[], int num_args
 	printf("[!] ieee80211_vif is not initialized!\n");
 	#endif
 	ret = -EINVAL;
+	return ret;
+}
+
+/* drv_cmd_list: list any detected usb/pci hardware detected and supported by the loaded kernel module */
+int drv_cmd_list(struct module_controller *__director, char *argv[], int num_args) {
+	int ret = 0;
+	int found = 0;
+	int table_size = 0;
+	ssize_t count = 0;
+	bool matched = false;
+	void *table = NULL;
+	libusb_device *device = NULL;
+	libusb_device **devices = NULL;
+	libusb_device_handle *handle = NULL;
+	const struct usb_device_id *id_table = NULL;
+	struct libusb_config_descriptor *config = NULL;
+	struct usb_device_descriptor kdev = {};
+	struct libusb_device_descriptor desc = {};
+	struct usb_interface_descriptor kintf = {};
+	unsigned char usb_string_descriptor[24] = {};
+
+	id_table = __director->usb_table_ptr;
+	if(id_table == NULL){
+		table_size = fast_get_symbol_from_parts(USB_TABLE_SYM_NAME, "__usb__", &table);
+		if(table == NULL || table_size == 0){
+			ret = -ENOENT;
+			return ret;
+		}
+		id_table = table;
+		__director->usb_table_ptr = table;
+		__director->usb_table_size = table_size;
+	}
+	count = libusb_get_device_list(usb_libusb_context(), &devices);
+	if(count < 0){
+		ret = count;
+		return ret;
+	}
+	for(ssize_t i = 0; i < count; i++){
+		device = devices[i];
+		matched = false;
+		if(libusb_get_device_descriptor(device, &desc) < 0){
+			continue;
+		}
+		ret = libusb_get_active_config_descriptor(device, &config);
+		if(ret < 0){
+			ret = libusb_get_config_descriptor(device, 0, &config);
+		}
+		if(ret < 0){
+			continue;
+		}
+		memset(&kdev, 0, sizeof(kdev));
+		kdev.idVendor = cpu_to_le16(desc.idVendor);
+		kdev.idProduct = cpu_to_le16(desc.idProduct);
+		kdev.bcdDevice = cpu_to_le16(desc.bcdDevice);
+		kdev.bDeviceClass = desc.bDeviceClass;
+		kdev.bDeviceSubClass = desc.bDeviceSubClass;
+		kdev.bDeviceProtocol = desc.bDeviceProtocol;
+		for(u8 j = 0; j < config->bNumInterfaces && matched == false; j++){
+			if(config->interface[j].num_altsetting == 0){
+				continue;
+			}
+			kintf.bInterfaceNumber = config->interface[j].altsetting[0].bInterfaceNumber;
+			kintf.bInterfaceClass = config->interface[j].altsetting[0].bInterfaceClass;
+			kintf.bInterfaceSubClass = config->interface[j].altsetting[0].bInterfaceSubClass;
+			kintf.bInterfaceProtocol = config->interface[j].altsetting[0].bInterfaceProtocol;
+			for(const struct usb_device_id *id = id_table; !usb_id_terminator(id); id++){
+				if(__usb_match_id(&kdev, &kintf, id)){
+					matched = true;
+					break;
+				}
+			}
+		}
+		if(matched){
+			memset(usb_string_descriptor, 0, sizeof(usb_string_descriptor));
+			if(desc.iProduct != 0 && libusb_open(device, &handle) == 0){
+				libusb_get_string_descriptor_ascii(handle, desc.iProduct, usb_string_descriptor, sizeof(usb_string_descriptor) - 1);
+				libusb_close(handle);
+				handle = NULL;
+			}
+			printf("[%d] usb %04x:%04x %s\n", found++, desc.idVendor, desc.idProduct, usb_string_descriptor);
+		}
+		libusb_free_config_descriptor(config);
+		config = NULL;
+	}
+	libusb_free_device_list(devices, 1);
+	ret = 0;
+	return ret;
+}
+
+/* drv_cmd_select: select a usb/pci device to use, this is used when multiple drivers are loaded and the user need to handle a specific hardware */
+int drv_cmd_select(struct module_controller *__director, char *argv[], int num_args){
+	int ret = 0;
+	unsigned int vid = 0;
+	unsigned int pid = 0;
+	unsigned char *selected_device = NULL;
+
+	selected_device = argv[1];
+	if(selected_device == NULL){
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] the device to select is missing!\n");
+		#endif
+		ret = -EINVAL;
+		return ret;
+	}
+	/* use the format "select vid:pid" */
+	ret = sscanf((char *)selected_device, "%x:%x", &vid, &pid);
+	if(ret != 2 || vid > 0xffff || pid > 0xffff){
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] invalid input, use select <vid>:<pid>\n");
+		#endif
+		ret = -EINVAL;
+		return ret;
+	}
+	memset(&__director->usb_selector, 0, sizeof(__director->usb_selector));
+	__director->usb_selector.vid = vid;
+	__director->usb_selector.pid = pid;
+	__director->usb_selector.valid = true;
+	#ifdef ENABLE_DBG_PRINT
+	printf("[*] selected usb device %04x:%04x\n", vid, pid);
+	#endif
+	ret = 0;
 	return ret;
 }
 
@@ -7142,6 +7268,16 @@ int main(int argc, char *argv[], char *envp[]) {
 			.cmd_name = "ops",
 			.cmd_args = 0xFF,
 			.cmd_ptr  = drv_cmd_ops,
+		},
+		[DRV_CMD_LIST] = {
+			.cmd_name = "list",
+			.cmd_args = 0xFF,
+			.cmd_ptr  = drv_cmd_list,
+		},
+		[DRV_CMD_SELECT] = {
+			.cmd_name = "select",
+			.cmd_args = 0xFF,
+			.cmd_ptr  = drv_cmd_select,
 		},
 	};
 	/* register now the signal handler */

@@ -42,9 +42,6 @@ void hci_unregister_dev(struct hci_dev *hdev){
 		ret = close(hdev);
 	}
 	clear_bit(HCI_INIT, &hdev->flags);
-	if(hdev->list.next != NULL && hdev->list.prev != NULL && hdev->list.next != &hdev->list){
-		list_del_init(&hdev->list);
-	}
 	hci_devcd_shutdown(hdev);
 	skb_queue_purge(&hdev->rx_q);
 	skb_queue_purge(&hdev->cmd_q);

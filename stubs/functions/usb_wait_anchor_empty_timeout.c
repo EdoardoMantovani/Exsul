@@ -1,8 +1,8 @@
 int usb_wait_anchor_empty_timeout(struct usb_anchor *anchor, unsigned int timeout){
 	int ret = 0;
 	int empty = 0;
-	struct timespec deadline;
-	struct timespec now;
+	struct timespec now = {};
+	struct timespec deadline = {};
 	struct timeval tv = {0, 500};
 
 	if (anchor == NULL){
@@ -24,7 +24,8 @@ int usb_wait_anchor_empty_timeout(struct usb_anchor *anchor, unsigned int timeou
 		pthread_mutex_unlock(&director.urb_anchor_mutex);
 
 		if (empty){
-			return 1;
+			ret = true;
+			return ret;
 		}
 
 		clock_gettime(CLOCK_MONOTONIC, &now);

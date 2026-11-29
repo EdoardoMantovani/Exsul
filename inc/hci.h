@@ -10,24 +10,12 @@
 #define hci_skb_event(skb)		bt_cb((skb))->hci.req_event
 #define hci_skb_sk(skb)			bt_cb((skb))->hci.sk
 
-static int hci_init_work(void *address, work_func_t function);
-static int hci_init_delayed_work(void *address, work_func_t function);
-static void hci_rx_work(struct work_struct *work);
-static void hci_cmd_work(struct work_struct *work);
-static void hci_tx_work(struct work_struct *work);
-static void hci_power_on(struct work_struct *work);
-static void hci_error_reset(struct work_struct *work);
-static void hci_power_off(struct work_struct *work);
-static void hci_cmd_timeout(struct work_struct *work);
-static void hci_ncmd_timeout(struct work_struct *work);
-static void hci_cmd_sync_work(struct work_struct *work);
-
 #ifndef INIT_WORK
-#define INIT_WORK(work, function) hci_init_work((void *)(work), (function))
+#define INIT_WORK(work, function)	hci_init_work((void *)(work), (function))
 #endif
 
 #ifndef INIT_DELAYED_WORK
-#define INIT_DELAYED_WORK(work, function) hci_init_delayed_work((void *)(work), (function))
+#define INIT_DELAYED_WORK(w, function)	hci_init_delayed_work((void *)(w), (function))
 #endif
 
 /* Command opcode pack/unpack */
@@ -60,129 +48,16 @@ static void hci_cmd_sync_work(struct work_struct *work);
 
 #define hci_set_quirk(hdev, nr)			set_bit((nr), (hdev)->quirk_flags)
 #define hci_clear_quirk(hdev, nr)		clear_bit((nr), (hdev)->quirk_flags)
-#define hci_test_quirk(hdev, nr)		test_bit((nr), (hdev)->quirk_flags)
+#define hci_test_quirk(hdev, nr)			test_bit((nr), (hdev)->quirk_flags)
 
 #define HCI_RAW_QUEUE_MAX 256
-
-static int hci_runtime_init(struct module_controller *controller){
-	int ret = 0;
-
-	if(controller == NULL || controller->hci_state_initialized == true){
-		return ret;
-	}
-	ret = pthread_mutex_init(&controller->hci_state_lock, NULL);
-	if(ret != 0){
-		return -ret;
-	}
-	ret = pthread_cond_init(&controller->hci_state_cond, NULL);
-	if(ret != 0){
-		pthread_mutex_destroy(&controller->hci_state_lock);
-		return -ret;
-	}
-	ret = pthread_mutex_init(&controller->hci_raw_lock, NULL);
-	if(ret != 0){
-		pthread_cond_destroy(&controller->hci_state_cond);
-		pthread_mutex_destroy(&controller->hci_state_lock);
-		return -ret;
-	}
-	ret = pthread_cond_init(&controller->hci_raw_cond, NULL);
-	if(ret != 0){
-		pthread_mutex_destroy(&controller->hci_raw_lock);
-		pthread_cond_destroy(&controller->hci_state_cond);
-		pthread_mutex_destroy(&controller->hci_state_lock);
-		return -ret;
-	}
-	ret = pthread_mutex_init(&controller->bit_wait_lock, NULL);
-	if(ret != 0){
-		pthread_cond_destroy(&controller->hci_raw_cond);
-		pthread_mutex_destroy(&controller->hci_raw_lock);
-		pthread_cond_destroy(&controller->hci_state_cond);
-		pthread_mutex_destroy(&controller->hci_state_lock);
-		return -ret;
-	}
-	ret = pthread_cond_init(&controller->bit_wait_cond, NULL);
-	if(ret != 0){
-		pthread_mutex_destroy(&controller->bit_wait_lock);
-		pthread_cond_destroy(&controller->hci_raw_cond);
-		pthread_mutex_destroy(&controller->hci_raw_lock);
-		pthread_cond_destroy(&controller->hci_state_cond);
-		pthread_mutex_destroy(&controller->hci_state_lock);
-		return -ret;
-	}
-	INIT_LIST_HEAD(&controller->hci_dev_list);
-	INIT_LIST_HEAD(&controller->hci_cb_list);
-	controller->hci_dev = NULL;
-	controller->hci_stopping = false;
-	controller->hci_setup_complete = false;
-	controller->hci_setup_status = -EINPROGRESS;
-	controller->hci_state_initialized = true;
-	controller->hci_raw_initialized = true;
-	return ret;
-}
-
-static void hci_runtime_destroy(struct module_controller *controller){
-	int ret = 0;
-
-	if(controller == NULL || controller->hci_state_initialized == false){
-		return;
-	}
-	pthread_cond_destroy(&controller->bit_wait_cond);
-	pthread_mutex_destroy(&controller->bit_wait_lock);
-	pthread_cond_destroy(&controller->hci_raw_cond);
-	pthread_mutex_destroy(&controller->hci_raw_lock);
-	pthread_cond_destroy(&controller->hci_state_cond);
-	pthread_mutex_destroy(&controller->hci_state_lock);
-	controller->hci_raw_initialized = false;
-	controller->hci_state_initialized = false;
-}
-
-static void hci_publish_state(struct hci_dev *hdev, int status){
-	int ret = 0;
-
-	if(director.hci_state_initialized == false){
-		return;
-	}
-	pthread_mutex_lock(&director.hci_state_lock);
-	director.hci_dev = hdev;
-	director.hci_setup_status = status;
-	director.hci_setup_complete = true;
-	pthread_cond_broadcast(&director.hci_state_cond);
-	pthread_mutex_unlock(&director.hci_state_lock);
-}
-
-static int hci_wait_ready(unsigned int timeout_ms){
-	int ret = 0;
-	struct timespec timeout = {};
-
-	if(director.hci_state_initialized == false){
-		return -ENODEV;
-	}
-	clock_gettime(CLOCK_REALTIME, &timeout);
-	timeout.tv_sec += timeout_ms / 1000;
-	timeout.tv_nsec += (timeout_ms % 1000) * 1000000ULL;
-	if(timeout.tv_nsec >= NSEC_PER_SEC){
-		timeout.tv_sec++;
-		timeout.tv_nsec -= NSEC_PER_SEC;
-	}
-	pthread_mutex_lock(&director.hci_state_lock);
-	while(director.hci_setup_complete == false && director.hci_stopping == false){
-		ret = pthread_cond_timedwait(&director.hci_state_cond, &director.hci_state_lock, &timeout);
-		if(ret == ETIMEDOUT){
-			pthread_mutex_unlock(&director.hci_state_lock);
-			return -ETIMEDOUT;
-		}
-	}
-	ret = director.hci_setup_status;
-	pthread_mutex_unlock(&director.hci_state_lock);
-	return ret;
-}
 
 /* HCI timeouts */
 #define HCI_DISCONN_TIMEOUT		msecs_to_jiffies(2000)	/* 2 seconds */
 #define HCI_PAIRING_TIMEOUT		msecs_to_jiffies(60000)	/* 60 seconds */
-#define HCI_INIT_TIMEOUT		msecs_to_jiffies(10000)	/* 10 seconds */
+#define HCI_INIT_TIMEOUT			msecs_to_jiffies(10000)	/* 10 seconds */
 #define HCI_CMD_TIMEOUT			msecs_to_jiffies(2000)	/* 2 seconds */
-#define HCI_NCMD_TIMEOUT		msecs_to_jiffies(4000)	/* 4 seconds */
+#define HCI_NCMD_TIMEOUT			msecs_to_jiffies(4000)	/* 4 seconds */
 #define HCI_ACL_TX_TIMEOUT		msecs_to_jiffies(45000)	/* 45 seconds */
 #define HCI_AUTO_OFF_TIMEOUT		msecs_to_jiffies(2000)	/* 2 seconds */
 #define HCI_ACL_CONN_TIMEOUT		msecs_to_jiffies(20000)	/* 20 seconds */
@@ -221,12 +96,12 @@ static int hci_wait_ready(unsigned int timeout_ms){
 #define HCI_HV3				0x0080
 
 /* eSCO packet types */
-#define ESCO_HV1			0x0001
-#define ESCO_HV2			0x0002
-#define ESCO_HV3			0x0004
-#define ESCO_EV3			0x0008
-#define ESCO_EV4			0x0010
-#define ESCO_EV5			0x0020
+#define ESCO_HV1				0x0001
+#define ESCO_HV2				0x0002
+#define ESCO_HV3				0x0004
+#define ESCO_EV3				0x0008
+#define ESCO_EV4				0x0010
+#define ESCO_EV5				0x0020
 #define ESCO_2EV3			0x0040
 #define ESCO_3EV3			0x0080
 #define ESCO_2EV5			0x0100
@@ -262,7 +137,7 @@ static int hci_wait_ready(unsigned int timeout_ms){
 
 #define HCI_REQ_DONE			0
 #define HCI_REQ_PEND			1
-#define HCI_REQ_CANCELED		2
+#define HCI_REQ_CANCELED			2
 
 /* Link modes */
 #define HCI_LM_ACCEPT			0x8000
@@ -292,13 +167,13 @@ static int hci_wait_ready(unsigned int timeout_ms){
 #define BT_SECURITY			4
 
 /* Baseband links */
-#define SCO_LINK			0x00
-#define ACL_LINK			0x01
+#define SCO_LINK				0x00
+#define ACL_LINK				0x01
 #define ESCO_LINK			0x02
 /* Low Energy links do not have defined link type. Use invented one */
 #define LE_LINK				0x80
-#define CIS_LINK			0x82
-#define BIS_LINK			0x83
+#define CIS_LINK				0x82
+#define BIS_LINK				0x83
 #define PA_LINK				0x84
 #define INVALID_LINK			0xff
 
@@ -308,7 +183,7 @@ static int hci_wait_ready(unsigned int timeout_ms){
 #define SMP_AUTH_REQUIREMENTS		0x03
 #define SMP_CONFIRM_FAILED		0x04
 #define SMP_PAIRING_NOTSUPP		0x05
-#define SMP_ENC_KEY_SIZE		0x06
+#define SMP_ENC_KEY_SIZE			0x06
 #define SMP_CMD_NOTSUPP			0x07
 #define SMP_UNSPECIFIED			0x08
 #define SMP_REPEATED_ATTEMPTS		0x09
@@ -317,7 +192,7 @@ static int hci_wait_ready(unsigned int timeout_ms){
 #define SMP_NUMERIC_COMP_FAILED		0x0c
 #define SMP_BREDR_PAIRING_IN_PROGRESS	0x0d
 #define SMP_CROSS_TRANSP_NOT_ALLOWED	0x0e
-#define SMP_KEY_REJECTED		0x0f
+#define SMP_KEY_REJECTED			0x0f
 
 #define SMP_MIN_ENC_KEY_SIZE		7
 #define SMP_MAX_ENC_KEY_SIZE		16
@@ -376,9 +251,9 @@ static int hci_wait_ready(unsigned int timeout_ms){
 
 #define HCI_MIN_ADV_MONITOR_HANDLE		1
 #define HCI_MAX_ADV_MONITOR_NUM_HANDLES		32
-#define HCI_MAX_ADV_MONITOR_NUM_PATTERNS	16
-#define HCI_ADV_MONITOR_EXT_NONE		1
-#define HCI_ADV_MONITOR_EXT_MSFT		2
+#define HCI_MAX_ADV_MONITOR_NUM_PATTERNS		16
+#define HCI_ADV_MONITOR_EXT_NONE			1
+#define HCI_ADV_MONITOR_EXT_MSFT			2
 
 #define HCI_MAX_SHORT_NAME_LENGTH		10
 
@@ -408,7 +283,7 @@ static int hci_wait_ready(unsigned int timeout_ms){
 
 /* The core spec defines 127 as the "not available" value */
 #define HCI_TX_POWER_INVALID			127
-#define HCI_RSSI_INVALID			127
+#define HCI_RSSI_INVALID				127
 
 #define HCI_LE_SET_PHY_1M			0x01
 #define HCI_LE_SET_PHY_2M			0x02
@@ -417,14 +292,14 @@ static int hci_wait_ready(unsigned int timeout_ms){
 #define HCI_OP_LE_SET_EXT_SCAN_PARAMS		0x2041
 
 #define HCI_MAX_ADV_INSTANCES			5
-#define HCI_DEFAULT_ADV_DURATION		2
+#define HCI_DEFAULT_ADV_DURATION			2
 
 #define HCI_ADV_TX_POWER_NO_PREFERENCE		0x7F
 
 #define HCI_OP_WRITE_PAGE_SCAN_TYPE		0x0c47
 #define PAGE_SCAN_TYPE_STANDARD			0x00
 #define PAGE_SCAN_TYPE_INTERLACED		0x01
-#define HCI_OP_READ_RSSI			0x1405
+#define HCI_OP_READ_RSSI				0x1405
 
 /* HCI device flags */
 enum {
@@ -1319,6 +1194,142 @@ struct hci_cmd_sync_work_entry {
 	hci_cmd_sync_work_destroy_t destroy;
 };
 
+struct hci_ops {
+	int (*scan_start)(struct hci_dev *hdev, bool active);
+	int (*scan_stop)(struct hci_dev *hdev);
+	int (*connect)(struct hci_dev *hdev, const bdaddr_t *addr, u8 type);
+	int (*disconnect)(struct hci_dev *hdev, u16 handle);
+	int (*advertise_start)(struct hci_dev *hdev);
+	int (*advertise_stop)(struct hci_dev *hdev);
+	int (*send_acl)(struct hci_dev *hdev, u16 handle, const void *data, size_t len);
+};
+
+struct le_scan_params {
+	u8 type;
+	__le16 interval;
+	__le16 window;
+	u8 own_addr_type;
+	u8 filter_policy;
+} __packed;
+
+struct le_scan_enable {
+	u8 enable;
+	u8 filter_duplicates;
+} __packed;
+
+static int hci_runtime_init(struct module_controller *controller){
+	int ret = 0;
+
+	if(controller == NULL || controller->hci_state_initialized == true){
+		return ret;
+	}
+	ret = pthread_mutex_init(&controller->hci_state_lock, NULL);
+	if(ret != 0){
+		return -ret;
+	}
+	ret = pthread_cond_init(&controller->hci_state_cond, NULL);
+	if(ret != 0){
+		pthread_mutex_destroy(&controller->hci_state_lock);
+		return -ret;
+	}
+	ret = pthread_mutex_init(&controller->hci_raw_lock, NULL);
+	if(ret != 0){
+		pthread_cond_destroy(&controller->hci_state_cond);
+		pthread_mutex_destroy(&controller->hci_state_lock);
+		return -ret;
+	}
+	ret = pthread_cond_init(&controller->hci_raw_cond, NULL);
+	if(ret != 0){
+		pthread_mutex_destroy(&controller->hci_raw_lock);
+		pthread_cond_destroy(&controller->hci_state_cond);
+		pthread_mutex_destroy(&controller->hci_state_lock);
+		return -ret;
+	}
+	ret = pthread_mutex_init(&controller->bit_wait_lock, NULL);
+	if(ret != 0){
+		pthread_cond_destroy(&controller->hci_raw_cond);
+		pthread_mutex_destroy(&controller->hci_raw_lock);
+		pthread_cond_destroy(&controller->hci_state_cond);
+		pthread_mutex_destroy(&controller->hci_state_lock);
+		return -ret;
+	}
+	ret = pthread_cond_init(&controller->bit_wait_cond, NULL);
+	if(ret != 0){
+		pthread_mutex_destroy(&controller->bit_wait_lock);
+		pthread_cond_destroy(&controller->hci_raw_cond);
+		pthread_mutex_destroy(&controller->hci_raw_lock);
+		pthread_cond_destroy(&controller->hci_state_cond);
+		pthread_mutex_destroy(&controller->hci_state_lock);
+		return -ret;
+	}
+	INIT_LIST_HEAD(&controller->hci_dev_list);
+	INIT_LIST_HEAD(&controller->hci_cb_list);
+	controller->hci_dev = NULL;
+	controller->hci_stopping = false;
+	controller->hci_setup_complete = false;
+	controller->hci_setup_status = -EINPROGRESS;
+	controller->hci_state_initialized = true;
+	controller->hci_raw_initialized = true;
+	return ret;
+}
+
+static void hci_runtime_destroy(struct module_controller *controller){
+	int ret = 0;
+
+	if(controller == NULL || controller->hci_state_initialized == false){
+		return;
+	}
+	pthread_cond_destroy(&controller->bit_wait_cond);
+	pthread_mutex_destroy(&controller->bit_wait_lock);
+	pthread_cond_destroy(&controller->hci_raw_cond);
+	pthread_mutex_destroy(&controller->hci_raw_lock);
+	pthread_cond_destroy(&controller->hci_state_cond);
+	pthread_mutex_destroy(&controller->hci_state_lock);
+	controller->hci_raw_initialized = false;
+	controller->hci_state_initialized = false;
+}
+
+static void hci_publish_state(struct hci_dev *hdev, int status){
+	int ret = 0;
+
+	if(director.hci_state_initialized == false){
+		return;
+	}
+	pthread_mutex_lock(&director.hci_state_lock);
+	director.hci_dev = hdev;
+	director.hci_setup_status = status;
+	director.hci_setup_complete = true;
+	pthread_cond_broadcast(&director.hci_state_cond);
+	pthread_mutex_unlock(&director.hci_state_lock);
+}
+
+static int hci_wait_ready(unsigned int timeout_ms){
+	int ret = 0;
+	struct timespec timeout = {};
+
+	if(director.hci_state_initialized == false){
+		return -ENODEV;
+	}
+	clock_gettime(CLOCK_REALTIME, &timeout);
+	timeout.tv_sec += timeout_ms / 1000;
+	timeout.tv_nsec += (timeout_ms % 1000) * 1000000ULL;
+	if(timeout.tv_nsec >= NSEC_PER_SEC){
+		timeout.tv_sec++;
+		timeout.tv_nsec -= NSEC_PER_SEC;
+	}
+	pthread_mutex_lock(&director.hci_state_lock);
+	while(director.hci_setup_complete == false && director.hci_stopping == false){
+		ret = pthread_cond_timedwait(&director.hci_state_cond, &director.hci_state_lock, &timeout);
+		if(ret == ETIMEDOUT){
+			pthread_mutex_unlock(&director.hci_state_lock);
+			return -ETIMEDOUT;
+		}
+	}
+	ret = director.hci_setup_status;
+	pthread_mutex_unlock(&director.hci_state_lock);
+	return ret;
+}
+
 static inline struct hci_devcoredump *hci_devcd(struct hci_dev *hdev){
 	return (struct hci_devcoredump *)&hdev->dump;
 }
@@ -1742,13 +1753,6 @@ static void hci_cmd_sync_work(struct work_struct *work){
 		}
 		free(entry);
 	}
-}
-
-static void hci_cmd_sync_init(struct hci_dev *hdev){
-	INIT_WORK(&hdev->cmd_sync_work, hci_cmd_sync_work);
-	INIT_LIST_HEAD(&hdev->cmd_sync_work_list);
-	mutex_init(&hdev->cmd_sync_work_lock, "cmd_sync_work_lock", NULL);
-	mutex_init(&hdev->unregister_lock, "unregister_lock", NULL);
 }
 
 /* hci_send_frame: final function at the hci level which calls 'hci_send' and invoke the USB dongle vendor function for sending the frame (encapsulated through sk_buff) */
@@ -2232,3 +2236,61 @@ static int hci_init_delayed_work(void *address, work_func_t function){
 	work->expires.tv_nsec = 0;
 	return ret;
 }
+
+static void hci_cmd_sync_init(struct hci_dev *hdev){
+	INIT_WORK(&hdev->cmd_sync_work, hci_cmd_sync_work);
+	INIT_LIST_HEAD(&hdev->cmd_sync_work_list);
+	mutex_init(&hdev->cmd_sync_work_lock, "cmd_sync_work_lock", NULL);
+	mutex_init(&hdev->unregister_lock, "unregister_lock", NULL);
+}
+
+/* hci_scan_start: start a bluetooth scan */
+static int hci_scan_start(struct hci_dev *hdev, bool active){
+	int ret = 0;
+	struct sk_buff *skb = NULL;
+	struct le_scan_params params = {
+		.type = active ? 1 : 0,
+		.interval = cpu_to_le16(0x0010),
+		.window = cpu_to_le16(0x0010),
+		.own_addr_type = 0,
+		.filter_policy = 0,
+	};
+	struct le_scan_enable enable = {
+		.enable = 1,
+		.filter_duplicates = 0,
+	};
+
+	skb = __hci_cmd_sync(hdev, 0x200b, sizeof(params), &params, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		ret = PTR_ERR(skb);
+		return ret;
+	}
+	kfree_skb(skb);
+	skb = __hci_cmd_sync(hdev, 0x200c, sizeof(enable), &enable, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		ret = PTR_ERR(skb);
+		return ret;
+	}
+	kfree_skb(skb);
+	return ret;
+}
+
+/* hci_scan_stop: stop an ongoing bluetooth scan */
+static int hci_scan_stop(struct hci_dev *hdev){
+	int ret = 0;
+	struct sk_buff *skb = NULL;
+	struct le_scan_enable enable = {
+		.enable = 0,
+		.filter_duplicates = 0,
+	};
+
+	/* this function does almost the same of 'hci_scan_start' but it swap the 'enable' field */
+	skb = __hci_cmd_sync(hdev, 0x200c, sizeof(enable), &enable, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		ret = PTR_ERR(skb);
+		return ret;
+	}
+	kfree_skb(skb);
+	return ret;
+}
+
