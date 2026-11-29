@@ -290,9 +290,10 @@
 #define HCI_LE_SET_PHY_CODED			0x04
 
 #define HCI_OP_LE_SET_EXT_SCAN_PARAMS		0x2041
+#define HCI_OP_LE_SET_EXT_SCAN_ENABLE		0x2042
 
 #define HCI_MAX_ADV_INSTANCES			5
-#define HCI_DEFAULT_ADV_DURATION			2
+#define HCI_DEFAULT_ADV_DURATION		2
 
 #define HCI_ADV_TX_POWER_NO_PREFERENCE		0x7F
 
@@ -1217,6 +1218,22 @@ struct le_scan_enable {
 	u8 filter_duplicates;
 } __packed;
 
+struct le_ext_scan_params {
+	u8 own_addr_type;
+	u8 filter_policy;
+	u8 scanning_phys;
+	u8 type;
+	__le16 interval;
+	__le16 window;
+} __packed;
+
+struct le_ext_scan_enable {
+	u8 enable;
+	u8 filter_duplicates;
+	__le16 duration;
+	__le16 period;
+} __packed;
+
 static int hci_runtime_init(struct module_controller *controller){
 	int ret = 0;
 
@@ -1565,6 +1582,100 @@ static void hci_deliver_raw(struct hci_dev *hdev, struct sk_buff *skb){
 	skb_queue_tail(&hdev->raw_q, skb);
 	pthread_cond_broadcast(&director.hci_raw_cond);
 	pthread_mutex_unlock(&director.hci_raw_lock);
+}
+
+/* hci_print_le_scan_result: output the response from the bluetooth fw for a scan request */
+static int hci_print_le_scan_result(struct sk_buff *skb){
+	int ret = 0;
+	u8 len = 0;
+	u8 reports = 0;
+	u8 *p = NULL;
+	u8 *end = NULL;
+
+	if(skb == NULL || skb->len < 4 || skb->data[0] != 0x3e){
+		ret = -EINVAL;
+		return ret;
+	}
+	p = skb->data + 2;
+	end = p + skb->data[1];
+	if(p + 2 > end){
+		ret = -EINVAL;
+		return ret;
+	}
+	reports = p[1];
+	p += 2;
+	/* parse the actual scan records */
+	for(u8 i = 0; i < reports; i++){
+		if(skb->data[2] == 0x02){
+			if(p + 10 > end){
+				return ret;
+			}
+			len = p[8];
+			if(p + 10 + len > end){
+				return ret;
+			}
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d data=", p[7], p[6], p[5], p[4], p[3], p[2], p[1], (s8)p[9 + len]);
+			for(u8 j = 0; j < len; j++){
+				printf("%02x", p[9 + j]);
+			}
+			printf("\n");
+			p += 10 + len;
+		}else if(skb->data[2] == 0x0d){
+			if(p + 24 > end){
+				return ret;
+			}
+			len = p[23];
+			if(p + 24 + len > end){
+				return ret;
+			}
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d data=", p[8], p[7], p[6], p[5], p[4], p[3], p[2], (s8)p[13]);
+			for(u8 j = 0; j < len; j++){
+				printf("%02x", p[24 + j]);
+			}
+			printf("\n");
+			p += 24 + len;
+		}else{
+			return ret;
+		}
+	}
+	return ret;
+}
+
+static int hci_print_classic_scan_result(struct sk_buff *skb){
+	int ret = 0;
+	u8 event = 0;
+	u8 reports = 0;
+	u8 record_len = 0;
+	u8 *p = NULL;
+	u8 *end = NULL;
+
+	if(skb == NULL || skb->len < 3){
+		ret = -EINVAL;
+		return ret;
+	}
+	event = skb->data[0];
+	p = skb->data + 2;
+	end = p + skb->data[1];
+	if(end > skb->data + skb->len){
+		ret = -EINVAL;
+		return ret;
+	}
+	reports = *p++;
+	record_len = event == 0x2f ? 254 : 14;
+	for(u8 i = 0; i < reports; i++){
+		if(p + record_len > end){
+			ret = -EINVAL;
+			return ret;
+		}
+		printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x",
+		       p[5], p[4], p[3], p[2], p[1], p[0]);
+		if(event == 0x22 || event == 0x2f){
+			printf(" rssi=%d", (s8)p[13]);
+		}
+		printf("\n");
+		p += record_len;
+	}
+	return ret;
 }
 
 /* hci_add_acl_hdr: send ACL data */
@@ -2002,6 +2113,11 @@ static void hci_rx_work(struct work_struct *work){
 			matched = true;
 		}
 		if(matched == false){
+			if(event == 0x3e){
+				hci_print_le_scan_result(skb);
+			}else if(event == 0x02 || event == 0x22 || event == 0x2f){
+				hci_print_classic_scan_result(skb);
+			}
 			hci_deliver_raw(hdev, skb);
 			continue;
 		}
@@ -2147,14 +2263,15 @@ static void hci_power_on(struct work_struct *work){
 }
 
 /* hci_error_reset: workqueue used for reset the driver in case of an error */
-static void hci_error_reset(struct work_struct *work){
+static hci_error_reset(struct work_struct *work){
 	int ret = 0;
 	struct hci_dev *hdev = NULL;
 	int (*close)(struct hci_dev *) = NULL;
 
 	hdev = director.hci_dev;
 	if(hdev == NULL){
-		return;
+		ret = -EINVAL;
+		return ret;
 	}
 	close = hdev->close;
 	hci_cmd_sync_cancel(hdev, EIO);
@@ -2163,6 +2280,7 @@ static void hci_error_reset(struct work_struct *work){
 	}
 	clear_bit(HCI_UP, &hdev->flags);
 	queue_work(hdev->req_workqueue, &hdev->power_on);
+	return ret;
 }
 
 /* hci_power_off: workqueue used for powering off the device */
@@ -2244,10 +2362,53 @@ static void hci_cmd_sync_init(struct hci_dev *hdev){
 	mutex_init(&hdev->unregister_lock, "unregister_lock", NULL);
 }
 
+static int hci_scan_mode(struct hci_dev *hdev){
+	int ret = 1;
+	u8 *commands = NULL;
+	struct sk_buff *skb = NULL;
+
+	skb = __hci_cmd_sync(hdev, 0x1002, 0, NULL, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		return ret;
+	}
+	if(skb->len >= 65 && skb->data[0] == 0){
+		commands = skb->data + 1;
+		if((commands[37] & 0x60) == 0x60){
+			ret = 2;
+		}else if((commands[26] & 0x0c) == 0x0c){
+			ret = 1;
+		}else if(commands[0] & 0x01){
+			ret = 0;
+		}else{
+			ret = -EOPNOTSUPP;
+		}
+	}
+	kfree_skb(skb);
+	return ret;
+}
+
 /* __hci_scan_start: start a bluetooth scan */
 static int __hci_scan_start(struct hci_dev *hdev, bool active){
 	int ret = 0;
+	int mode = 0;
 	struct sk_buff *skb = NULL;
+	u8 inquiry[5] = {0x33, 0x8b, 0x9e, 0x08, 0};
+	u8 event_mask[8] = {0x03, 0, 0, 0, 0x02, 0x40, 0, 0x20};
+	u8 le_event_mask[8] = {0x02, 0x10, 0, 0, 0, 0, 0, 0};
+	struct le_ext_scan_params ext_params = {
+		.own_addr_type = 0,
+		.filter_policy = 0,
+		.scanning_phys = 1,
+		.type = active ? 1 : 0,
+		.interval = cpu_to_le16(0x0010),
+		.window = cpu_to_le16(0x0010),
+	};
+	struct le_ext_scan_enable ext_enable = {
+		.enable = 1,
+		.filter_duplicates = 0,
+		.duration = 0,
+		.period = 0,
+	};
 	struct le_scan_params params = {
 		.type = active ? 1 : 0,
 		.interval = cpu_to_le16(0x0010),
@@ -2260,6 +2421,46 @@ static int __hci_scan_start(struct hci_dev *hdev, bool active){
 		.filter_duplicates = 0,
 	};
 
+	skb = __hci_cmd_sync(hdev, 0x0c01, sizeof(event_mask), event_mask, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		ret = PTR_ERR(skb);
+		return ret;
+	}
+	kfree_skb(skb);
+	mode = hci_scan_mode(hdev);
+	if(mode < 0){
+		return mode;
+	}
+	if(mode == 0){
+		skb = __hci_cmd_sync(hdev, 0x0401, sizeof(inquiry), inquiry, HCI_CMD_TIMEOUT);
+		if(IS_ERR(skb)){
+			ret = PTR_ERR(skb);
+			return ret;
+		}
+		kfree_skb(skb);
+		return ret;
+	}
+	skb = __hci_cmd_sync(hdev, 0x2001, sizeof(le_event_mask), le_event_mask, HCI_CMD_TIMEOUT);
+	if(IS_ERR(skb)){
+		ret = PTR_ERR(skb);
+		return ret;
+	}
+	kfree_skb(skb);
+	if(mode == 2){
+		skb = __hci_cmd_sync(hdev, HCI_OP_LE_SET_EXT_SCAN_PARAMS, sizeof(ext_params), &ext_params, HCI_CMD_TIMEOUT);
+		if(IS_ERR(skb)){
+			ret = PTR_ERR(skb);
+			return ret;
+		}
+		kfree_skb(skb);
+		skb = __hci_cmd_sync(hdev, HCI_OP_LE_SET_EXT_SCAN_ENABLE, sizeof(ext_enable), &ext_enable, HCI_CMD_TIMEOUT);
+		if(IS_ERR(skb)){
+			ret = PTR_ERR(skb);
+			return ret;
+		}
+		kfree_skb(skb);
+		return ret;
+	}
 	skb = __hci_cmd_sync(hdev, 0x200b, sizeof(params), &params, HCI_CMD_TIMEOUT);
 	if(IS_ERR(skb)){
 		ret = PTR_ERR(skb);
@@ -2278,19 +2479,38 @@ static int __hci_scan_start(struct hci_dev *hdev, bool active){
 /* __hci_scan_stop: stop an ongoing bluetooth scan */
 static int __hci_scan_stop(struct hci_dev *hdev){
 	int ret = 0;
+	int mode = 0;
 	struct sk_buff *skb = NULL;
+	struct le_ext_scan_enable ext_enable = {
+		.enable = 0,
+		.filter_duplicates = 0,
+		.duration = 0,
+		.period = 0,
+	};
 	struct le_scan_enable enable = {
 		.enable = 0,
 		.filter_duplicates = 0,
 	};
 
 	/* this function does almost the same of 'hci_scan_start' but it swap the 'enable' field */
-	skb = __hci_cmd_sync(hdev, 0x200c, sizeof(enable), &enable, HCI_CMD_TIMEOUT);
+	mode = hci_scan_mode(hdev);
+	if(mode < 0){
+		return mode;
+	}
+	if(mode == 0){
+		skb = __hci_cmd_sync(hdev, 0x0402, 0, NULL, HCI_CMD_TIMEOUT);
+	}else if(mode == 2){
+		skb = __hci_cmd_sync(hdev, HCI_OP_LE_SET_EXT_SCAN_ENABLE, sizeof(ext_enable), &ext_enable, HCI_CMD_TIMEOUT);
+	}else{
+		skb = __hci_cmd_sync(hdev, 0x200c, sizeof(enable), &enable, HCI_CMD_TIMEOUT);
+	}
 	if(IS_ERR(skb)){
 		ret = PTR_ERR(skb);
 		return ret;
 	}
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 

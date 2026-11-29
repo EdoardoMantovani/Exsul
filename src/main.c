@@ -3826,6 +3826,60 @@ int fast_run_ieee80211_cb(enum fast_run_ops current_op) {
 	return ret;
 }
 
+/* fast_run_hci_cb: used in the standalone ELF, compared to the cfg80211/ieee80211 alternative, this is a smaller handler for working with hci commands */
+int fast_run_hci_cb(enum fast_run_ops current_op) {
+	int ret = 0;
+	struct hci_dev *hci_dev = NULL;
+
+	if(current_op < HCI_START_SCAN){
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] invalid hci operation!\n");
+		#endif
+		ret = -EINVAL;
+		return ret;
+	}
+	hci_dev = director.hci_dev;
+	switch(current_op){
+		case HCI_START_SCAN:
+			ret = __hci_scan_start(hci_dev, true);
+		break;
+		case HCI_STOP_SCAN:
+			ret = __hci_scan_stop(hci_dev);
+		break;
+		case HCI_CONNECT:
+
+		break;
+		case HCI_DISCONNECT:
+
+		break;
+		case HCI_CHANGE_ADDR:
+
+		break;
+		case HCI_SET_LINK_ENC:
+
+		break;
+		case HCI_ACCEPT_CONN_REQ:
+
+		break;
+		case HCI_REJECT_CONN_REQ:
+
+		break;
+		case HCI_SET_MONITOR_MODE:
+
+		break;
+		case HCI_READ_REMOTE_FEATURES:
+
+		break;
+		case HCI_READ_EXT_REMOTE_FEATURES:
+
+		break;
+		case HCI_READ_REMOVE_FW_VERSION:
+
+		break;
+	}
+	return ret;
+}
+
 /* wireless_backend_ready: verify if the driver is working properly, had to add this due to an error during the init of the standalone ELF */
 static bool wireless_backend_ready(struct module_controller *controller){
 	if(controller == NULL){
@@ -3876,8 +3930,7 @@ int elf_initialize_driver(void){
 		fast_run_ieee80211_cb(IEEE80211_CONFIGURE_FILTER);
 		/* invoke a preliminary 'hw_scan' */
 		fast_run_ieee80211_cb(IEEE80211_HW_SCAN);
-	}else if(director.cfg80211_ops != NULL && director.wiphy != NULL &&
-		 director.net_device != NULL){
+	}else if(director.cfg80211_ops != NULL && director.wiphy != NULL && director.net_device != NULL){
 		/* invoke the 'ndo_validate_addr' callback */
 		fast_run_cfg80211_cb(NDO_VALIDATE_ADDR);
 		/* invoke the 'ndo_open' callback */
@@ -3887,8 +3940,16 @@ int elf_initialize_driver(void){
 		/* invoke the 'scan' callback */
 		fast_run_cfg80211_cb(CFG80211_SCAN);
 	}else{
-		printf("[!] wireless backend was not registered by the driver!\n");
-		ret = -ENODEV;
+		/* detect if we are handling a bluetooth device */
+		if(director.hci_dev != NULL){
+			ret = fast_run_hci_cb(HCI_START_SCAN);
+			if(ret != 0){
+				return ret;
+			}
+		}else{
+			printf("[!] wireless backend was not registered by the driver!\n");
+			ret = -ENODEV;
+		}
 	}
 	return ret;
 }
@@ -4247,7 +4308,6 @@ int drv_cmd_start(struct module_controller *director, char *argv[], int num_args
 			ret = -ENODEV;
 			return ret;
 		}
-		return ret;
 	}
 
 	ret = elf_initialize_driver();
