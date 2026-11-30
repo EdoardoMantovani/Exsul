@@ -1584,6 +1584,37 @@ static void hci_deliver_raw(struct hci_dev *hdev, struct sk_buff *skb){
 	pthread_mutex_unlock(&director.hci_raw_lock);
 }
 
+static void hci_adv_name(const u8 *data, u8 len, char *name, size_t size){
+	u8 field = 0;
+	u8 name_len = 0;
+	const u8 *value = NULL;
+
+	for(u8 i = 0; i < len && data[i] != 0; i += field + 1){
+		field = data[i];
+		if(field < 1 || i + field >= len){
+			break;
+		}
+		if(data[i + 1] == 0x09 || (data[i + 1] == 0x08 && value == NULL)){
+			value = data + i + 2;
+			name_len = field - 1;
+			if(data[i + 1] == 0x09){
+				break;
+			}
+		}
+	}
+	if(value == NULL){
+		strcpy(name, "<unknown>");
+		return;
+	}
+	if(name_len >= size){
+		name_len = size - 1;
+	}
+	for(u8 i = 0; i < name_len; i++){
+		name[i] = value[i] >= 0x20 && value[i] <= 0x7e ? value[i] : '.';
+	}
+	name[name_len] = '\0';
+}
+
 /* hci_print_le_scan_result: output the response from the bluetooth fw for a scan request */
 static int hci_print_le_scan_result(struct sk_buff *skb){
 	int ret = 0;
@@ -1591,6 +1622,7 @@ static int hci_print_le_scan_result(struct sk_buff *skb){
 	u8 reports = 0;
 	u8 *p = NULL;
 	u8 *end = NULL;
+	char name[256] = {};
 
 	if(skb == NULL || skb->len < 4 || skb->data[0] != 0x3e){
 		ret = -EINVAL;
@@ -1614,11 +1646,13 @@ static int hci_print_le_scan_result(struct sk_buff *skb){
 			if(p + 10 + len > end){
 				return ret;
 			}
-			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d data=", p[7], p[6], p[5], p[4], p[3], p[2], p[1], (s8)p[9 + len]);
-			for(u8 j = 0; j < len; j++){
-				printf("%02x", p[9 + j]);
-			}
-			printf("\n");
+			hci_adv_name(p + 9, len, name, sizeof(name));
+			/* if debugging is enabled, print also the bluetooth device name */
+			#ifdef ENABLE_DBG_PRINT
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d name=%s\n", p[7], p[6], p[5], p[4], p[3], p[2], p[1], (s8)p[9 + len], name);
+			#else
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x rssi=%d name=%s\n", p[7], p[6], p[5], p[4], p[3], p[2], (s8)p[9 + len], name);
+			#endif
 			p += 10 + len;
 		}else if(skb->data[2] == 0x0d){
 			if(p + 24 > end){
@@ -1628,11 +1662,13 @@ static int hci_print_le_scan_result(struct sk_buff *skb){
 			if(p + 24 + len > end){
 				return ret;
 			}
-			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d data=", p[8], p[7], p[6], p[5], p[4], p[3], p[2], (s8)p[13]);
-			for(u8 j = 0; j < len; j++){
-				printf("%02x", p[24 + j]);
-			}
-			printf("\n");
+			hci_adv_name(p + 24, len, name, sizeof(name));
+			/* if debugging is enabled, print also the bluetooth device name */
+			#ifdef ENABLE_DBG_PRINT
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x type=%u rssi=%d name=%s\n", p[8], p[7], p[6], p[5], p[4], p[3], p[2], (s8)p[13], name);
+			#else
+			printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x rssi=%d name=%s\n", p[8], p[7], p[6], p[5], p[4], p[3], (s8)p[13], name);
+			#endif
 			p += 24 + len;
 		}else{
 			return ret;
@@ -1667,8 +1703,8 @@ static int hci_print_classic_scan_result(struct sk_buff *skb){
 			ret = -EINVAL;
 			return ret;
 		}
-		printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x",
-		       p[5], p[4], p[3], p[2], p[1], p[0]);
+		/* maintain this as the default */
+		printf("[*] bt scan: %02x:%02x:%02x:%02x:%02x:%02x", p[5], p[4], p[3], p[2], p[1], p[0]);
 		if(event == 0x22 || event == 0x2f){
 			printf(" rssi=%d", (s8)p[13]);
 		}
@@ -1678,7 +1714,7 @@ static int hci_print_classic_scan_result(struct sk_buff *skb){
 	return ret;
 }
 
-/* hci_add_acl_hdr: send ACL data */
+/* hci_add_acl_hdr: create the acl header */
 static void hci_add_acl_hdr(struct sk_buff *skb, __u16 handle, __u16 flags){
 	int len = 0;
 	struct hci_acl_hdr *hdr = NULL;

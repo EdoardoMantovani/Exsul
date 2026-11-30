@@ -459,6 +459,7 @@ void cfg80211_cqm_rssi_notify(struct net_device *netdev, enum nl80211_cqm_rssi_t
 void usb_enable_autosuspend(struct usb_device *udev);
 int trace_handle_return(void *s);
 void __bitmap_shift_left(unsigned long *dst, const unsigned long *src, unsigned int shift, unsigned int nbits);
+void *kvmemdup(const void *src, size_t len, int gfp);
 unsigned long _inline_copy_from_user(void *to, const void *from, unsigned long n);
 int param_set_bool(const char *val, const struct kernel_param *kp);
 void dev_addr_mod(void *dev, unsigned int offset, const void *addr, size_t len);

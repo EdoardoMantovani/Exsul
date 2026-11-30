@@ -948,6 +948,7 @@ int detect_usb_device(const struct usb_device_id *id_table, struct usb_interface
 					libusb_close(director.usb_dev);
 					match = id;
 					interface = kintf.bInterfaceNumber;
+					break;
 				}
 			}
 		}
@@ -1015,6 +1016,7 @@ int detect_usb_device(const struct usb_device_id *id_table, struct usb_interface
 /* invoke_usb_probe: call the driver's probe callback */
 int invoke_usb_probe(struct usb_driver *new_driver, struct usb_device_id *id, struct usb_interface *intf){
 	int ret = 0;
+	unsigned char *probe_function_name = NULL;
 	int (LINUX_ABI *probe)(struct usb_interface *intf, const struct usb_device_id *id) = NULL;
 
 	probe = new_driver->probe;
@@ -1023,6 +1025,10 @@ int invoke_usb_probe(struct usb_driver *new_driver, struct usb_device_id *id, st
 	if(ret == 0){
 		director.bound_usb_driver = new_driver;
 	}else{
+		#ifdef ENABLE_DBG_PRINT
+		fast_get_name(new_driver->probe, &probe_function_name);
+		printf("[!] %s probe callback %s failed: %d\n", new_driver->name, probe_function_name, ret);
+		#endif
 		free_usb_device_alloc();
 		if(director.usb_dev != NULL){
 			libusb_release_interface(director.usb_dev, director.usb_interface_number);
@@ -4284,7 +4290,7 @@ int drv_cmd_start(struct module_controller *director, char *argv[], int num_args
 	ret = director->init_cb();
 	if(ret < 0){
 		#ifdef ENABLE_DBG_PRINT
-		printf("[!] failed to call the 'init_cb'!\n");
+		printf("[!] failed to call the 'init_cb': %d\n", ret);
 		#endif
 		return ret;
 	}
