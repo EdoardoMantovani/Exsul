@@ -1169,6 +1169,8 @@ if($help){
 
 if($windows_static){
 	$windows_support = 1;
+	# always disable the libdwarf since now
+	$no_dwarf = 1;
 }
 
 # used only if you want to generate the fallback offset solution.
@@ -1194,6 +1196,11 @@ if($pcie_support){
 # enable the fuzzing mode
 if($enable_tcc_fuzzing){
 	push(@gcc_params, "-DENABLE_FUZZING ");
+}
+
+# disable libdwarf.a
+if($windows_support){
+	$no_dwarf = 1;
 }
 
 # select the default before applying compiler-specific flags. Kernel modules
