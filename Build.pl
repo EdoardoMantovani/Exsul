@@ -2,34 +2,22 @@
 
 # Made by Edoardo Mantovani, 2026
 # Exsul build script
-# version 2.7.1 (29 november 2026)
+# version 2.7.3 (4 December 2026)
 
 use strict;
 use warnings;
 use Getopt::Long;
 use Cwd qw(getcwd);
-use File::Copy qw(move);
+use File::Copy qw(copy move);
 use List::Util qw(uniq);
-use File::Path qw(make_path);
+use File::Path qw(make_path remove_tree);
+use File::Find qw(find);
 use Term::ANSIColor qw(color);
 use File::Temp qw(tempfile tempdir);
 use File::Basename qw(dirname basename);
 
-my $ls      = `which ls`;
-my $cd      = `which cd`;
-my $cp      = `which cp`;
-my $rm      = `which rm`;
-my $cat	    = `which cat`;
-my $sed     = `which sed`;
-my $awk     = `which awk`;
-my $grep    = `which grep`;
-my $find    = `which find`;
-my $make    = `which make`;
-my $xxd     = `which xxd`;
-my $echo    = `which echo`;
-my $sort    = `which sort`;
-my $mkdir   = `which mkdir`;
-my $readelf = `which readelf`;
+my $is_native_windows = ($^O eq "MSWin32");
+my $readelf = "readelf";
 
 my $arch    = "arch";
 my $source  = "src";
@@ -1110,21 +1098,96 @@ my %inline_array_field = (
 	},
 );
 
-chomp($ls);
-chomp($cd);
-chomp($cp);
-chomp($rm);
-chomp($cat);
-chomp($sed);
-chomp($awk);
-chomp($grep);
-chomp($find);
-chomp($make);
-chomp($xxd);
-chomp($echo);
-chomp($sort);
-chomp($mkdir);
-chomp($readelf);
+sub files_under {
+	my (@roots) = @_;
+	my @found;
+	for my $root (@roots) {
+		next unless -e $root;
+		find({
+			no_chdir => 1,
+			wanted   => sub { push @found, $File::Find::name if -f $_ },
+		}, $root);
+	}
+	return sort @found;
+}
+
+sub copy_tree {
+	my ($from, $to) = @_;
+	if (-f $from) {
+		make_path(dirname($to)) unless -d dirname($to);
+		copy($from, $to) or die "copy $from -> $to: $!";
+		return;
+	}
+	find({
+		no_chdir => 1,
+		wanted   => sub {
+			my $relative = $File::Find::name;
+			$relative =~ s/^\Q$from\E[\\\/]?//;
+			my $target = length($relative) ? "$to/$relative" : $to;
+			if (-d $_) {
+				make_path($target) unless -d $target;
+			} elsif (-f _) {
+				make_path(dirname($target)) unless -d dirname($target);
+				copy($File::Find::name, $target)
+					or die "copy $File::Find::name -> $target: $!";
+			}
+		},
+	}, $from);
+}
+
+sub first_line {
+	my ($path) = @_;
+	open(my $fh, '<', $path) or die "$path: $!";
+	my $line = <$fh> // '';
+	close($fh) or die $!;
+	chomp($line);
+	return $line;
+}
+
+sub function_prototype {
+	my ($path) = @_;
+	open(my $fh, '<', $path) or die "$path: $!";
+	local $/;
+	my $source_text = <$fh> // '';
+	close($fh) or die $!;
+	if ($source_text =~ /($function_proto_regex)/m) {
+		my $prototype = $1;
+		$prototype =~ s/\s+$//;
+		return $prototype;
+	}
+	my ($line) = split /\r?\n/, $source_text, 2;
+	$line //= '';
+	$line =~ s/\{//;
+	$line =~ s/\s+$//;
+	return $line;
+}
+
+sub capture_command {
+	my (@command) = @_;
+	open(my $pipe, '-|', @command) or die "cannot run $command[0]: $!";
+	my @output = <$pipe>;
+	close($pipe);
+	return @output;
+}
+
+sub gcc_program {
+	my ($gcc, $program) = @_;
+	my @output = capture_command($gcc, "-print-prog-name=$program");
+	my $path = $output[0] // $program;
+	chomp($path);
+	return length($path) ? $path : $program;
+}
+
+sub remove_last_line {
+	my ($path) = @_;
+	open(my $in, '<', $path) or die "$path: $!";
+	my @lines = <$in>;
+	close($in) or die $!;
+	pop @lines if @lines;
+	open(my $out, '>', $path) or die "$path: $!";
+	print $out @lines;
+	close($out) or die $!;
+}
 
 GetOptions(
 	"compiler=s"      => \$compiler,
@@ -1245,34 +1308,27 @@ if(!($windows_support) && $compiler && !($compiler =~ "ming")){
 # "--clean" code
 if($clean){
 	print("[*] starting to clean the build files!..\n");
-	`$rm $build/*.o 2>/dev/null`;
-	`$rm $bin/$final_program* 2>/dev/null`;
-	`$rm -rf out_* 2>/dev/null`;
-	# update: remove also crashdump files
-	`$rm -f crashreport*`;
-	`$rm -f sigabort_crash*`;
-	`$rm -f offsets.conf`;
-	`$rm *.elf 2>/dev/null`;
-	`$rm *.bin 2>/dev/null`;
-	`$rm *.txt 2>/dev/null`;
-	`$rm *.log 2>/dev/null`;
-	`$rm *.list 2>/dev/null`;
-	if($offset_generation_file){
-		`$rm $offset_generation_file 2>/dev/null`;
-	}else{
-		`$rm required_offsets.json 2>/dev/null`;
-	}
+	unlink grep { -f $_ } (
+		glob("$build/*.o"), glob("$bin/$final_program*"),
+		glob("crashreport*"), glob("sigabort_crash*"),
+		glob("*.elf"), glob("*.bin"), glob("*.txt"),
+		glob("*.log"), glob("*.list"), "offsets.conf",
+		($offset_generation_file // "required_offsets.json"),
+	);
+	remove_tree(grep { -d $_ } glob("out_*"));
 	print("[*] cleaned everything!\n");
 	exit(0);
 }
 
 # same as using --compiler=mingw
 if($windows_support){
-	$compiler = "x86_64-w64-mingw32-gcc";
+	# A native MinGW installation normally exposes the compiler simply as gcc.
+	# Keep the cross-compiler name when producing Windows binaries from Unix.
+	$compiler = $is_native_windows ? "gcc" : "x86_64-w64-mingw32-gcc";
 	$final_program = "exsul.exe";
 	push(@gcc_params, "-I./win/include/ ");
-	# set also a variant of readelf
-	$readelf = "x86_64-w64-mingw32-nm";
+	# GCC knows where its matching binutils live even when nm is not in PATH.
+	$readelf = gcc_program($compiler, "nm");
 	$readelf_table_parse = q{'{print $2}'};
 	@gcc_final_linkings = ();
 	push(@gcc_final_linkings, "-static");
@@ -1846,9 +1902,7 @@ sub merge_rewritten_function_stubs {
 
 	my @function_files = ();
 	my @win_excluded_stubs = qw(snprintf.c sscanf.c vsnprintf.c sprintf.c);
-	foreach (`$find $functions_dir -type f -name "*.c" | $sort`) {
-		my $file = $_;
-		chomp($file);
+	foreach my $file (grep { /\.c\z/i } files_under($functions_dir)) {
 		if($windows_support){
 			my $bn = basename($file);
 			next if grep { $bn eq $_ } @win_excluded_stubs;
@@ -1856,9 +1910,7 @@ sub merge_rewritten_function_stubs {
 		push(@function_files, $file);
 	}
 
-	foreach(`$find $variables_dir -type f -name "*.c" | $sort`) {
-		my $file = $_;
-		chomp($file);
+	foreach my $file (grep { /\.c\z/i } files_under($variables_dir)) {
 		push(@function_files, $file);
 	}
 
@@ -1895,12 +1947,13 @@ print("⠀⠀⠀⢠⡾⠁⠀⠀⣠⠖⠁⠀⠈⢀⡾⠁⠀⠀⠀⠀⠀⠀⠀⠀�
 print(color("reset"));
 
 # create the build directory
-`$mkdir build 2>/dev/null`;
-`$mkdir bin 2>/dev/null`;
+make_path($build, $bin);
 
 # generate the inat-table.c file at build time
-`$awk -f tools/generate_inat/gen-insn-attr-x86.awk tools/generate_inat/x86-opcode-map.txt > $arch/x86_64/inat-tables.c`;
-print("[*] generated $arch/x86_64/inat-tables.c...\n");
+my $inat_table = "$arch/x86_64/inat-tables.c";
+die "$inat_table is missing; generate it on a host with awk first\n"
+	unless -s $inat_table;
+print("[*] using $inat_table...\n");
 
 # fix: generate early prototypes.h for avoiding any error related to the compilation of 'merged_functions.h'
 $proto_header = "$include/$proto_gen";
@@ -1911,21 +1964,12 @@ $proto_header = "$include/$proto_gen";
 	print $early_fh "* Proprietary and confidential\n";
 	print $early_fh "*/\n\n";
 	print $early_fh "/* automatically generated file, don't edit! */\n\n";
-	foreach(`$find $stubs/$functions/ -name "*.c" | $sort`){
-		my $cs = $_; chomp($cs);
-		my $p = `$grep -oP '$function_proto_regex' $cs`;
-		chomp($p);
-		if(length($p) == 0){
-			$p = `$cat $cs | head -n 1`;
-			chomp($p);
-			$p =~ s/{//;
-		}
+	foreach my $cs (grep { /\.c\z/i } files_under("$stubs/$functions")) {
+		my $p = function_prototype($cs);
 		print $early_fh "$p;\n" if length($p);
 	}
-	foreach(`$find $stubs/$variables/ -name "*.c" | $sort`){
-		my $cs = $_; chomp($cs);
-		my $p = `$cat $cs | head -n 1`;
-		chomp($p);
+	foreach my $cs (grep { /\.c\z/i } files_under("$stubs/$variables")) {
+		my $p = first_line($cs);
 		$p =~ s/=//;
 		$p =~ s/{//;
 		print $early_fh "extern $p;\n" if length($p);
@@ -1939,15 +1983,13 @@ make_path("$virtual_compilation_folder/$build");
 
 foreach(qw(inc src arch)){
 	print("[*] transferring $_ to the runtime struct converter...\n");
-	`$cp -R $_ $virtual_compilation_folder/$_`;
+	copy_tree($_, "$virtual_compilation_folder/$_");
 }
 
 $merged_source = "$virtual_compilation_folder/$build/merged_functions.c";
 merge_rewritten_function_stubs($virtual_compilation_folder, $merged_source);
 
-foreach(`$find $virtual_compilation_folder -type f`){
-	$iterator = $_;
-	chomp($iterator);
+foreach $iterator (files_under($virtual_compilation_folder)) {
 	# dirty workaround due to mingw headers because "snprintf" is already defined..
 	if($windows_support){
 		if(!($iterator eq "snprintf")){
@@ -1969,16 +2011,14 @@ $total_struct_number = scalar(keys %used_fields_by_struct);
 $offsets = "$include/struct_offset.h";
 print("[*] generating the struct_offset.h header!\n");
 emit_runtime_struct_header($offsets, $offset_generation_file);
-`$cp $offsets $virtual_compilation_folder/$include/`;
+copy($offsets, "$virtual_compilation_folder/$include/" . basename($offsets)) or die $!;
 
 # second iteration:
 # 1) process header files under "./inc/"
 # 2) process stubs
 # 3) process "src/main.c"
 @sources = ();
-foreach(`$find $virtual_compilation_folder`){
-	$iterator = $_;
-	chomp($iterator);
+foreach $iterator (files_under($virtual_compilation_folder)) {
 	if($iterator =~ /\.(c|h)\z/){
 		if($verbose){
 			print("[*] adding $iterator to the compilation list!\n");
@@ -1997,6 +2037,9 @@ foreach(`$find $virtual_compilation_folder`){
 # apply the real modification now, foreach file added, convert its structs field access
 foreach my $src (uniq(@sources)){
 	print("[*] converting $src...\n");
+	# This generated header contains declarations only.  Skipping it also avoids
+	# treating parameter names such as "wiphy" as struct-access aliases.
+	next if basename($src) eq $proto_gen;
 	rewrite_source_file($src);
 }
 
@@ -2011,14 +2054,13 @@ if($verbose){
 
 # still need to decide if mantain this or not
 if($enable_exported_symbols_tracing){
-	my $coccinelle = `which spatch`;
+	die "--trace requires spatch and is not supported by the minimal Windows build\n"
+		if $is_native_windows;
+	my $coccinelle = "spatch";
 	my $coccinelle_file = undef;
 	my $coccinelle_file_name = "Exsul_export_tracing.cocci";
 
-	if(!$coccinelle){
-		print("[!] coccinelle not installed!\n");
-	}else{
-		chomp($coccinelle);
+	{
 		# create the coccinelle patching file
 		open($coccinelle_file, '>', $coccinelle_file_name);
 		print $coccinelle_file "@@\n";
@@ -2029,12 +2071,14 @@ if($enable_exported_symbols_tracing){
 		print $coccinelle_file "...\n";
 		print $coccinelle_file "}\n";
 		close($coccinelle_file);
-		`$coccinelle --sp-file $coccinelle_file_name --in-place $merged_source`;
-		`$rm $coccinelle_file`;
+		system($coccinelle, "--sp-file", $coccinelle_file_name, "--in-place", $merged_source) == 0
+			or die "spatch failed\n";
+		unlink($coccinelle_file_name);
 	}
 }
 
-system("$compiler @gcc_params -I./$virtual_compilation_folder/$include @gcc_stub_params -include $virtual_compilation_folder/$include/$win_layer -c $merged_source -o $build/$final_stub");
+system("$compiler @gcc_params -I./$virtual_compilation_folder/$include @gcc_stub_params -include $virtual_compilation_folder/$include/$win_layer -c $merged_source -o $build/$final_stub") == 0
+	or die "failed to compile $final_stub\n";
 push(@built_objects, "$build/$final_stub");
 print("[*] compiling $final_stub\n");
 
@@ -2080,21 +2124,19 @@ print PROTO "/* automatically generated file, don't edit! */\n\n";
 $find_command_arg = q{-name "*.c"};
 my %merged_symbol_sizes = ();
 if($windows_support){
-	foreach my $line (`$readelf -S --size-sort --radix=x $build/merged_functions.o 2>/dev/null`){
+	foreach my $line (capture_command($readelf, "-S", "--size-sort", "--radix=x", "$build/merged_functions.o")) {
 		my @columns = split(' ', $line);
 		next if @columns < 4;
 		$merged_symbol_sizes{$columns[-1]} = "0x" . $columns[1];
 	}
 }else{
-	foreach my $line (`$readelf -sW $build/merged_functions.o 2>/dev/null`){
+	foreach my $line (capture_command($readelf, "-sW", "$build/merged_functions.o")) {
 		my @columns = split(' ', $line);
 		next if @columns < 8 || $columns[0] !~ /:\z/;
 		$merged_symbol_sizes{$columns[7]} = $columns[2];
 	}
 }
-foreach(`$find $stubs/$functions/ $find_command_arg`){
-	$current_stub = $_;
-	chomp($current_stub);
+foreach $current_stub (grep { /\.c\z/i } files_under("$stubs/$functions")) {
 	# dirty workaround: 'timer_delete' is a different function defined in 'time.h'
 	if($current_stub eq "timer_delete"){
 		next;
@@ -2113,19 +2155,11 @@ foreach(`$find $stubs/$functions/ $find_command_arg`){
 
 	print FH "    [$cb_counter] = { .function_name = \"$iterator\", .function_ptr = $iterator, .function_size = $sym_size },\n";
 	$cb_counter++;
-	$proto = `$grep -oP '$function_proto_regex' $current_stub`;
-	chomp($proto);
-	if(length($proto) == 0){
-		$proto = `cat $current_stub | head -n 1`;
-		chomp($proto);
-		$proto =~ s/{//;
-	}
+	$proto = function_prototype($current_stub);
 	print PROTO "$proto;\n";
 }
 
-foreach(`$find $stubs/$variables/ $find_command_arg`){
-	$current_stub = $_;
-	chomp($current_stub);
+foreach $current_stub (grep { /\.c\z/i } files_under("$stubs/$variables")) {
 	$final_stub = $current_stub;
 	$final_stub =~ s/\..*$/.o/;
 	$stub_name = $final_stub;
@@ -2133,24 +2167,24 @@ foreach(`$find $stubs/$variables/ $find_command_arg`){
 	$iterator = (((split("/", $stub_name))[-1]));
 	print FH "    [$cb_counter] = { .function_name = \"$iterator\", .function_ptr = &$iterator },\n";
 	$cb_counter++;
-	$proto = `cat $current_stub | head -n 1`;
-	chomp($proto);
+	$proto = first_line($current_stub);
 	$proto =~ s/=//;
 	$proto =~ s/{//;
 	print PROTO "extern $proto;\n";
 }
 
 print FH "};";
+close(FH) or die $!;
+close(PROTO) or die $!;
 
-`$cp $cb_header $virtual_compilation_folder/$include`;
-`$cp $proto_header $virtual_compilation_folder/$include`;
+copy($cb_header, "$virtual_compilation_folder/$include/" . basename($cb_header)) or die $!;
+copy($proto_header, "$virtual_compilation_folder/$include/" . basename($proto_header)) or die $!;
 
 FASTJUMP:
 # this is a fastpath: if we have already compiled everything and we are re-running the Build.pl script, just assign again $virtual_compilation_folder and jump from this point.
 if($enable_fast_compilation){
-	foreach(`$ls | $grep out`){
+	foreach (sort grep { -d $_ } glob("out_*")) {
 		$iterator = $_;
-		chomp($iterator);
 		$virtual_compilation_folder = $iterator;
 		last;
 	}
@@ -2162,14 +2196,15 @@ if($enable_fast_compilation){
 	}
 }
 print("[*] compiling main.c...\n");
-system("$compiler @gcc_params -c -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program");
+system("$compiler @gcc_params -c -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program") == 0
+	or die "failed to compile $main\n";
 # now reads the defined symbols under /bin/exsul
-close(FH);
-my $d = q{-i '$ d'};
-`$sed $d $cb_header`;
+remove_last_line($cb_header);
 open(FH, '>>', $cb_header) or die $!;
 
-my @cmd = `$readelf -sW $bin/$final_program | $grep -iv "UND" | $grep "FUNC"`;
+my @cmd = $windows_support
+	? capture_command($readelf, "-S", "--defined-only", "--radix=x", "$bin/$final_program")
+	: capture_command($readelf, "-sW", "$bin/$final_program");
 
 foreach my $iterator (@cmd){
 	chomp($iterator);
@@ -2178,10 +2213,16 @@ foreach my $iterator (@cmd){
 	next if $iterator =~ /^\s*Symbol table/;
 	next if $iterator =~ /^\s*Num:/;
 
-	$sym_name = `$echo $iterator | $awk $sym_name_parse`;
-	$sym_size = `$echo $iterator | $awk $readelf_table_parse`;
-	chomp($sym_name);
-	chomp($sym_size);
+	my @columns = split(' ', $iterator);
+	if ($windows_support) {
+		next if @columns < 4 || $columns[2] !~ /^[TtWw]$/;
+		$sym_size = $columns[1];
+		$sym_name = $columns[-1];
+	} else {
+		next if @columns < 8 || $iterator =~ /\bUND\b/ || $columns[3] ne "FUNC";
+		$sym_size = $columns[2];
+		$sym_name = $columns[7];
+	}
 	if($verbose){
 		print("[*] adding new symbol $sym_name\n");
 	}
@@ -2197,18 +2238,18 @@ foreach my $iterator (@cmd){
 print FH "    [$cb_counter] = { .function_name = NULL, .function_ptr = NULL },\n";
 print FH "};\n\n";
 close(FH) or die $!;
-close(PROTO) or die $!;
 print("[*] global callback table generated...\n");
 # now delete 'exsul'
-`$rm $bin/$final_program`;
+unlink("$bin/$final_program") or die "cannot remove temporary $bin/$final_program: $!";
 # copy the new 'cb_table.h' in the out directory
-`$cp $include/$cb_table $virtual_compilation_folder/$include/$cb_table`;
+copy("$include/$cb_table", "$virtual_compilation_folder/$include/$cb_table") or die $!;
 # now run the real compilation command
-system("$compiler @gcc_params @gcc_final_params -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program $final_obj_line @gcc_final_linkings");
+system("$compiler @gcc_params @gcc_final_params -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program $final_obj_line @gcc_final_linkings") == 0
+	or die "failed to link $final_program\n";
 if($windows_support){
 	foreach my $dll (@windows_runtime_dlls){
 		if(-e $dll){
-			`$cp $dll $bin/`;
+			copy($dll, "$bin/" . basename($dll)) or die $!;
 		}
 	}
 }
@@ -2217,11 +2258,11 @@ print("[*] compilation finished, output build available under ./bin!\n");
 if($strip){
 	$exsul_sz = -s "$bin/$final_program";
 	if($windows_support){
-		$strip = "x86_64-w64-mingw32-strip";
+		$strip = gcc_program($compiler, "strip");
 	}else{
 		$strip = "strip";
 	}
-	`$strip $bin/$final_program`;
+	system($strip, "$bin/$final_program") == 0 or die "strip failed\n";
 	$exsul_f_sz = -s "$bin/$final_program";
 	print("[*] stripped $bin/$final_program, final size: $exsul_f_sz bytes, deleted " . ($exsul_sz - $exsul_f_sz) . " bytes \n");
 }
