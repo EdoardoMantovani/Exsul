@@ -2,7 +2,7 @@
 
 # Made by Edoardo Mantovani, 2026
 # Exsul build script
-# version 2.7.3 (4 December 2026)
+# version 2.8 (6 December 2026 - Windows support edition!!)
 
 use strict;
 use warnings;
@@ -15,7 +15,9 @@ use File::Find qw(find);
 use Term::ANSIColor qw(color);
 use File::Temp qw(tempfile tempdir);
 use File::Basename qw(dirname basename);
+use File::Spec;
 
+# in this new version of the Build script, use $^O for the OS detection instead of 'uname' 
 my $is_native_windows = ($^O eq "MSWin32");
 my $readelf = "readelf";
 
@@ -49,7 +51,6 @@ my $current_stub = undef;
 my $final_stub = undef;
 my $stub_name = undef;
 my $cb_header = undef;
-my $fw_header = undef;
 my $offsets = undef;
 my $distro_offsets_source = undef;
 my $distro_offsets_header = undef;
@@ -69,8 +70,7 @@ my $enable_fast_compilation = undef;
 my $enable_debugging = undef;
 my $generate_offset_file = undef;
 my $pahole_kernel = undef;
-my $windows_support = undef;
-my $windows_static = undef;
+my $windows_support = $is_native_windows;
 my $verbose = undef;
 my $dbg = undef;
 my $strip = undef;
@@ -81,7 +81,6 @@ my $help = undef;
 my $no_dwarf = undef;
 my $pcie_support = undef;
 my $pcie_dbg = undef;
-my @windows_runtime_dlls = ();
 
 my $exsul_sz = 0;
 my $modified = 0;
@@ -585,7 +584,7 @@ my %field_ctype = (
 		"quirk_flags"				=> "unsigned long",
 		"dev"					=> "struct device",
 		"workqueue"				=> "struct workqueue_struct *",
-		"req_workqueue"			=> "struct workqueue_struct *",
+		"req_workqueue"				=> "struct workqueue_struct *",
 		"id"					=> "__u16",
 		"bus"					=> "__u8",
 		"bdaddr"				=> "bdaddr_t",
@@ -635,7 +634,7 @@ my %field_ctype = (
 		"le_tx_def_phys"			=> "__u8",
 		"le_rx_def_phys"			=> "__u8",
 		"cmd_sync_work_list"			=> "struct list_head",
-		"cmd_sync_work"			=> "struct work_struct",
+		"cmd_sync_work"				=> "struct work_struct",
 		"cmd_sync_work_lock"			=> "struct mutex",
 		"unregister_lock"			=> "struct mutex",
 		"rx_work"				=> "struct work_struct",
@@ -1166,7 +1165,8 @@ sub capture_command {
 	my (@command) = @_;
 	open(my $pipe, '-|', @command) or die "cannot run $command[0]: $!";
 	my @output = <$pipe>;
-	close($pipe);
+	my $closed = close($pipe);
+	die "command failed: @command\n" if $windows_support && !$closed;
 	return @output;
 }
 
@@ -1189,6 +1189,7 @@ sub remove_last_line {
 	close($out) or die $!;
 }
 
+# build script cmdline options
 GetOptions(
 	"compiler=s"      => \$compiler,
 	"enable-fw"	  => \$enable_firmware_builtin,
@@ -1196,7 +1197,7 @@ GetOptions(
 	"debug"		  => \$enable_debugging,
 	"generate_offset" => \$generate_offset_file,
 	"pahole_kernel=s" => \$pahole_kernel,
-	"windows"         => \$windows_static,
+	"windows"         => \$windows_support,
 	"verbose"	  => \$verbose,
 	"dbg"		  => \$dbg,
 	"strip"		  => \$strip,
@@ -1214,9 +1215,10 @@ if($help){
 	print("Made by Edoardo Mantovani, 2026\n");
 	print("-> options:\n");
 	print("--compiler=[gcc|clang]\n");
-	print("--enable-fw -> enable static firmware embedding in the main application, this permits to not use the Linux standard path for loading a firmware\n");
+	print("--enable-fw -> embed firmware from firmware/ (enabled by default for Windows)\n");
 	print("--generate_offset -> generate a special json file which can be used for creating the offset backup plan\n");
-	print("--windows -> enable windows compilation and require static Windows libraries for a single executable\n");
+	print("--windows -> build a Windows executable (automatic with native Windows Perl)\n");
+	print("    MinGW must be on PATH. The Windows build looks for win/include/libusb-1.0/libusb.h.\n");
 	print("--verbose -> show compilation command line\n");
 	print("--dbg -> enable debugging strings in Exsul\n");
 	print("--strip -> strip the final executable\n");
@@ -1230,11 +1232,11 @@ if($help){
 	exit(0);
 }
 
-if($windows_static){
-	$windows_support = 1;
-	# always disable the libdwarf since now
-	$no_dwarf = 1;
-}
+# important: when dealing with Windows, ALWAYS enable the no-dwarf option (use hardcoded offsets) and the builtin
+# fw option, this permits to avoid any problem with the non-existent fw path in Windows
+$no_dwarf = 1 if $windows_support;
+$enable_firmware_builtin ||= $windows_support;
+push(@gcc_params, "-DUSE_BUILTIN_FIRMWARE") if $enable_firmware_builtin;
 
 # used only if you want to generate the fallback offset solution.
 if($generate_offset_file){
@@ -1243,7 +1245,7 @@ if($generate_offset_file){
 
 # enable the debugging strings in Exsul
 if($dbg){
-	push(@gcc_params, "-DENABLE_DBG_PRINT ");
+	push(@gcc_params, "-DENABLE_DBG_PRINT");
 }
 
 if($no_dwarf){
@@ -1258,12 +1260,7 @@ if($pcie_support){
 
 # enable the fuzzing mode
 if($enable_tcc_fuzzing){
-	push(@gcc_params, "-DENABLE_FUZZING ");
-}
-
-# disable libdwarf.a
-if($windows_support){
-	$no_dwarf = 1;
+	push(@gcc_params, "-DENABLE_FUZZING");
 }
 
 # select the default before applying compiler-specific flags. Kernel modules
@@ -1278,31 +1275,31 @@ if(!$compiler && !$windows_support){
 # 16-byte preferred alignment required when they call userspace libraries.
 if($compiler){
 	if(!($compiler eq "clang")){
-		push(@gcc_params, "-mincoming-stack-boundary=3 ");
+		push(@gcc_params, "-mincoming-stack-boundary=3");
 	}else{
-		push(@gcc_params, "-Wno-everything ");
-		push(@gcc_stub_params, "-Wno-implicit-function-declaration ");
+		push(@gcc_params, "-Wno-everything");
+		push(@gcc_stub_params, "-Wno-implicit-function-declaration");
 	}
 	# workaround for tcc, which cannot find the stdatomic.h header.
 	if($compiler eq "tcc"){
-		push(@gcc_params, "-I/usr/include/newlib/ ");
+		push(@gcc_params, "-I/usr/include/newlib/");
 		# fix also 'Unable to determine type definition of intptr_t'
-		push(@gcc_params, "-D__INTPTR_TYPE__ long int ");
+		push(@gcc_params, "-D__INTPTR_TYPE__=long int");
 	}
 	# windows support
-	if($compiler =~ "ming"){
-		push(@gcc_params, "-I/usr/include/ ");
-		push(@gcc_params, "-I/usr/include/x86_64-linux-gnu/ ");
+	if(!$windows_support && $compiler =~ "ming"){
+		push(@gcc_params, "-I/usr/include/");
+		push(@gcc_params, "-I/usr/include/x86_64-linux-gnu/");
 	}
 }
 
+# unused for now..
 if($enable_debugging){
 
 }
 
 # gcc ming for Windows doesn't support -rdynamic, this is just a workaround for not producing any errors during the compilation.
-if(!($windows_support) && $compiler && !($compiler =~ "ming")){
-	push(@gcc_params, "-rdynamic");
+if(!($windows_support)){
 }
 
 # "--clean" code
@@ -1311,8 +1308,8 @@ if($clean){
 	unlink grep { -f $_ } (
 		glob("$build/*.o"), glob("$bin/$final_program*"),
 		glob("crashreport*"), glob("sigabort_crash*"),
-		glob("*.elf"), glob("*.bin"), glob("*.txt"),
-		glob("*.log"), glob("*.list"), "offsets.conf",
+		glob("*.elf"), glob("*.exe"), glob("*.txt"),
+		glob("*.log"), glob("*.bin"), glob("*.list"), "offsets.conf",
 		($offset_generation_file // "required_offsets.json"),
 	);
 	remove_tree(grep { -d $_ } glob("out_*"));
@@ -1320,57 +1317,39 @@ if($clean){
 	exit(0);
 }
 
-# same as using --compiler=mingw
 if($windows_support){
 	# A native MinGW installation normally exposes the compiler simply as gcc.
 	# Keep the cross-compiler name when producing Windows binaries from Unix.
-	$compiler = $is_native_windows ? "gcc" : "x86_64-w64-mingw32-gcc";
+	$compiler //= $is_native_windows ? "gcc" : "x86_64-w64-mingw32-gcc";
+	my ($target) = capture_command($compiler, "-dumpmachine");
+	die "The Windows build requires an x86-64 MinGW GCC on PATH\n"
+		unless defined($target) && $target =~ /^x86_64-.*mingw/;
 	$final_program = "exsul.exe";
-	push(@gcc_params, "-I./win/include/ ");
+	my $windows_include = "win/include";
+	my $libusb_header = "libusb-1.0/libusb.h";
+	my @windows_includes = ("-I$windows_include");
+	if ($is_native_windows && !-f "$windows_include/$libusb_header" && $ENV{USERPROFILE}) {
+		# Use the existing header on this machine after MinGW's configured include paths.
+		my $local_include = "$ENV{USERPROFILE}/Downloads/aic8800-offensive-userspace-driver-main/win_inc";
+		push(@windows_includes, "-idirafter", $local_include) if -f "$local_include/$libusb_header";
+	}
+	push(@gcc_params, @windows_includes);
 	# GCC knows where its matching binutils live even when nm is not in PATH.
 	$readelf = gcc_program($compiler, "nm");
-	$readelf_table_parse = q{'{print $2}'};
-	@gcc_final_linkings = ();
-	push(@gcc_final_linkings, "-static");
-	push(@gcc_final_linkings, "-static-libgcc");
-	push(@gcc_final_linkings, "-static-libstdc++");
-
-	if($windows_static){
-		my @required_static_libs = (
-			"win/libs/libusb-1.0.a",
-			"win/libs/libtcc.a",
-			"win/libs/libzstd.a",
-		);
-		unshift(@required_static_libs, "win/libs/libdwarf.a") unless $no_dwarf;
-		my @missing_static_libs = grep { ! -e $_ } @required_static_libs;
-		push(@gcc_final_linkings, @required_static_libs);
-		push(@gcc_final_linkings, "-lbcrypt");
-		push(@gcc_final_linkings, "-lwinpthread");
-		push(@gcc_final_linkings, "-lsynchronization");
-		push(@gcc_final_linkings, "-lsetupapi");
-		push(@gcc_final_linkings, "-lole32");
-		push(@gcc_final_linkings, "-luuid");
-		push(@gcc_final_linkings, "-ladvapi32");
-		push(@gcc_final_linkings, "-lws2_32");
-	}else{
-		push(@gcc_final_linkings, "-lbcrypt");
-		push(@gcc_final_linkings, "-lwinpthread");
-		push(@gcc_final_linkings, "-lsynchronization");
-		# now add the Windows import/static libraries used by the DLL-backed build
-		if(!$no_dwarf){
-			push(@gcc_final_linkings, "win/libs/libdwarf.dll.a");
-			push(@gcc_final_linkings, "win/libs/libdwarfp.dll.a");
-			push(@windows_runtime_dlls, "win/libs/libdwarf-2.dll");
-		}
-		push(@gcc_final_linkings, "win/libs/libusb-1.0.a");
-		push(@gcc_final_linkings, "win/libs/libusb-1.0.dll.a");
-		push(@gcc_final_linkings, "win/libs/libtcc.dll");
-		push(@gcc_final_linkings, "win/libs/libzstd.a");
-		push(@windows_runtime_dlls, "win/libs/libtcc.dll");
-	}
+	my @static_libs = map { "win/libs/$_" } qw(libusb-1.0.a libtcc.a libzstd.a);
+	my @missing_static_libs = grep { !-f $_ } @static_libs;
+	die "Missing Windows libraries: @missing_static_libs\n" if @missing_static_libs;
+	@gcc_final_linkings = ("-static", @static_libs,
+		qw(-lbcrypt -lwinpthread -lsynchronization -lsetupapi -lole32 -luuid -ladvapi32 -lws2_32));
+	my $null = File::Spec->devnull();
+	system { $compiler } $compiler, @windows_includes, "-E", "-x", "c",
+		"-include", "windows.h", "-include", $libusb_header, $null, "-o", $null;
+	die "Missing $libusb_header. Expected $windows_include/$libusb_header or a MinGW include path.\n"
+		if $? != 0;
 }
 
-if($enable_fast_compilation){
+# not useful anymore..
+if($enable_fast_compilation && !$windows_support){
 	goto FASTJUMP;
 }
 
@@ -1927,24 +1906,74 @@ sub merge_rewritten_function_stubs {
 	close($out) or die $!;
 }
 
-# print logo
-print(color("green"));
-print("⠀⠀⠀⢠⡾⠁⠀⠀⣠⠖⠁⠀⠈⢀⡾⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠹⣦⣶⡀⠀⠀⠀⠀⠀⠀⢀⠀⠀⠀⠀⠀⠹⣄⠀⠀⠀⠈⠣⣀⠀⠀⢹⣦⠀⠀⠀⠀
-⠀⠀⢠⣾⠁⠀⢀⣾⠁⠀⠀⠀⣠⠏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠟⢻⣆⠀⠀⠀⠀⢰⣿⡄⠀⠀⠀⠀⠀⠈⢷⡀⠀⠀⠀⠈⢧⡀⠀⠹⡆⠀⠀⠀
-⠀⠀⣾⠃⠀⢀⡾⠁⠀⠀⠀⣰⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢧⡀⠀⠀⢸⡏⠁⠀⠀⠀⠀⠀⣀⠈⢳⡀⠀⠀⠀⠀⢷⡄⠀⢻⡄⠀⠀
-⠀⣸⡇⠀⢠⣿⠁⠀⠀⠀⣸⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣰⣶⡲⢲⣶⢲⡖⠲⣄⡀⠀⠙⢆⠀⠀⠀⠀⠀⣠⣦⡴⠊⠁⠀⠀⢳⠀⠀⠀⠀⠀⢿⡄⠘⣿⠀⠀
-⠠⣿⠀⠀⣾⡃⠀⠀⠀⢀⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣿⣿⣙⠟⠩⠉⠸⢟⣻⣠⡷⠀⠀⠀⠀⠀⠀⠠⠞⠙⠉⠀⠀⠀⠀⠀⠈⣇⠀⠀⠀⠀⠸⣿⡀⢸⡇⠀
-⢰⡿⠀⠀⣿⣾⠁⠀⠀⣸⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀⠠⠄⠀⢈⣩⢽⣟⣛⣿⣆⡠⠘⣫⣟⢃⠀⠀⠀⠀⢀⠀⠀⠀⠤⣤⣤⣤⠀⠀⠀⠀⢹⡆⠀⠀⠀⣶⣿⡇⠠⣧⠀
-⢸⡇⠀⢸⢿⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠀⡀⡀⠠⠝⠻⠛⠘⠛⢀⣠⢛⡭⣻⠇⠀⠀⠀⢠⡇⠀⠀⠀⠀⠈⠉⠉⠉⠐⠒⠂⢸⡇⠀⠀⠀⣿⣿⡇⠀⣿⠀
-⣿⡇⠀⠀⢸⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠄⢨⠐⠀⠀⠈⢀⣀⣠⢤⣤⡀⢰⣏⣑⣯⣡⠟⣠⣤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇⠀⠀⠀⣿⣯⠁⠀⣿⠀
-⢻⡇⠀⠀⢸⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀⠄⣾⣏⢸⠳⢂⣿⢇⠮⠭⠉⡈⣥⣾⢿⣱⡿⠀⠀⢀⣤⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡇⠀⠀⠀⣿⡿⠀⠀⣿⠀
-⢸⣇⠀⠀⠀⢿⡆⠀⠀⢿⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⣄⢈⠛⠿⢛⣋⡥⢤⣶⢖⣬⣿⠞⠟⢿⠋⠀⠀⠀⣎⢉⡙⠻⡆⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⠀⣿⠃⠀⠀⣿⠀
-⠈⣿⠀⠀⠀⠘⣇⠀⠀⠸⡆⠀⠀⠀⠀⠀⠀⠀⣸⠟⠙⢿⠀⠀⠘⢺⣿⢷⡶⣾⢱⣶⣿⣷⡄⠀⠀⠀⠺⣯⡈⠋⠀⣧⡀⠀⠀⠀⠀⠀⠀⡿⠀⠀⠀⢠⡇⠀⠀⢀⡇⠀
-⠀⢿⡀⠀⠀⠀⢻⡀⠀⠀⢳⡀⠀⠀⠀⢰⠀⠀⣿⠠⣿⡞⠳⡄⠀⠀⠈⠑⠂⠤⠘⠳⠿⠿⠃⣊⣉⣁⡀⠊⠻⠾⠿⣏⠁⠀⠀⠀⠀⠀⢸⠃⠀⠀⠀⡾⠁⠀⠀⣼⠇⠀
-⠀⠘⣇⠀⠀⠀⠀⢧⠀⠀⠈⢷⠀⠀⠀⠘⠁⡄⡿⣶⢶⣽⡿⡀⠀⢿⣿⣹⣿⢣⣶⠆⠠⣿⡋⣷⣦⠿⢿⣷⢀⡐⠁⠀⠀⠀⠀⠀⠀⣠⠇⠀⠀⠀⢰⠃⠀⠀⢰⡟⠀⠀
-⠀⠀⢻⣦⠀⠀⠀⢀⣠⣄⠀⠈⢳⡀⠀⠀⠀⠀⠉⠛⠀⠢⠄⡀⣀⣀⠙⡳⣦⡀⠹⣆⠀⠛⡳⡶⣤⠼⠿⠊⠁⠀⠀⠀⠀⠀⠀⠀⣰⠋⠀⠀⢄⡀⠀⠀⠀⢀⡿⠁⠀⠀
-⠀⠀⠀⢻⣆⢠⡴⠛⡅⢈⡆⠀⠀⠱⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠄⠀⠉⠈⠈⠙⠛⠋⠈⠛⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡼⠃⠀⢀⣀⣀⣙⣣⣤;\n");
-print(color("reset"));
+sub write_builtin_firmware {
+	my ($output) = @_;
+	open(my $out, '>', $output) or die "$output: $!";
+	print $out ($windows_support ? ".section .rdata,\"dr\"\n" : ".section .rodata\n");
+	my @entries;
+	foreach my $file (grep { -s $_ && -B $_ } files_under("firmware")) {
+		my $name = substr($file, length("firmware/"));
+		my $symbol = "exsul_fw_" . c_identifier($name) . "_" . scalar(@entries);
+		s/([\\"\x00-\x1f\x7f])/sprintf('\\%03o', ord($1))/ge for ($file, $name);
+		print $out ".p2align 4\n.globl $symbol\n$symbol:\n.incbin \"$file\"\n";
+		print $out ".L${symbol}_end:\n.L${symbol}_name:\n.asciz \"$name\"\n";
+		push(@entries, ".quad .L${symbol}_name, $symbol, .L${symbol}_end - $symbol\n");
+	}
+	print $out ".p2align 3\n.globl exsul_builtin_firmware\nexsul_builtin_firmware:\n";
+	print $out @entries, ".quad 0, 0, 0\n";
+	print $out ".section .note.GNU-stack,\"\",\@progbits\n" unless $windows_support;
+	close($out) or die "$output: $!";
+}
+
+sub write_windows_tcc_compat {
+	my ($path) = @_;
+	open(my $out, '>', $path) or die "$path: $!";
+	# The bundled TinyCC archive was built with MSVCRT. Bridge its legacy
+	# references to the UCRT equivalents when building with a UCRT toolchain.
+	print $out <<'C';
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#ifdef _UCRT
+int (__cdecl *__imp__snprintf)(char *, size_t, const char *, ...) = _snprintf;
+char ***__imp__environ;
+
+static void __attribute__((constructor)) init_tcc_environ(void)
+{
+    __imp__environ = __p__environ();
+}
+
+/* Preserve the caller's stack and return address for setjmp. */
+__asm__(".text\n"
+        ".globl _setjmp\n"
+        "_setjmp:\n"
+        "jmp __intrinsic_setjmp\n");
+#endif
+C
+	close($out) or die "$path: $!";
+}
+
+# print logo IF we are not under Windows
+if($is_native_windows == 0){
+	print(color("green"));
+	print("⠀⠀⠀⢠⡾⠁⠀⠀⣠⠖⠁⠀⠈⢀⡾⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠹⣦⣶⡀⠀⠀⠀⠀⠀⠀⢀⠀⠀⠀⠀⠀⠹⣄⠀⠀⠀⠈⠣⣀⠀⠀⢹⣦⠀⠀⠀⠀
+	⠀⠀⢠⣾⠁⠀⢀⣾⠁⠀⠀⠀⣠⠏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠟⢻⣆⠀⠀⠀⠀⢰⣿⡄⠀⠀⠀⠀⠀⠈⢷⡀⠀⠀⠀⠈⢧⡀⠀⠹⡆⠀⠀⠀
+	⠀⠀⣾⠃⠀⢀⡾⠁⠀⠀⠀⣰⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢧⡀⠀⠀⢸⡏⠁⠀⠀⠀⠀⠀⣀⠈⢳⡀⠀⠀⠀⠀⢷⡄⠀⢻⡄⠀⠀
+	⠀⣸⡇⠀⢠⣿⠁⠀⠀⠀⣸⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣰⣶⡲⢲⣶⢲⡖⠲⣄⡀⠀⠙⢆⠀⠀⠀⠀⠀⣠⣦⡴⠊⠁⠀⠀⢳⠀⠀⠀⠀⠀⢿⡄⠘⣿⠀⠀
+	⠠⣿⠀⠀⣾⡃⠀⠀⠀⢀⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣿⣿⣙⠟⠩⠉⠸⢟⣻⣠⡷⠀⠀⠀⠀⠀⠀⠠⠞⠙⠉⠀⠀⠀⠀⠀⠈⣇⠀⠀⠀⠀⠸⣿⡀⢸⡇⠀
+	⢰⡿⠀⠀⣿⣾⠁⠀⠀⣸⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀⠠⠄⠀⢈⣩⢽⣟⣛⣿⣆⡠⠘⣫⣟⢃⠀⠀⠀⠀⢀⠀⠀⠀⠤⣤⣤⣤⠀⠀⠀⠀⢹⡆⠀⠀⠀⣶⣿⡇⠠⣧⠀
+	⢸⡇⠀⢸⢿⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠀⡀⡀⠠⠝⠻⠛⠘⠛⢀⣠⢛⡭⣻⠇⠀⠀⠀⢠⡇⠀⠀⠀⠀⠈⠉⠉⠉⠐⠒⠂⢸⡇⠀⠀⠀⣿⣿⡇⠀⣿⠀
+	⣿⡇⠀⠀⢸⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠄⢨⠐⠀⠀⠈⢀⣀⣠⢤⣤⡀⢰⣏⣑⣯⣡⠟⣠⣤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇⠀⠀⠀⣿⣯⠁⠀⣿⠀
+	⢻⡇⠀⠀⢸⣿⠀⠀⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀⠄⣾⣏⢸⠳⢂⣿⢇⠮⠭⠉⡈⣥⣾⢿⣱⡿⠀⠀⢀⣤⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡇⠀⠀⠀⣿⡿⠀⠀⣿⠀
+	⢸⣇⠀⠀⠀⢿⡆⠀⠀⢿⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⣄⢈⠛⠿⢛⣋⡥⢤⣶⢖⣬⣿⠞⠟⢿⠋⠀⠀⠀⣎⢉⡙⠻⡆⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⠀⣿⠃⠀⠀⣿⠀
+	⠈⣿⠀⠀⠀⠘⣇⠀⠀⠸⡆⠀⠀⠀⠀⠀⠀⠀⣸⠟⠙⢿⠀⠀⠘⢺⣿⢷⡶⣾⢱⣶⣿⣷⡄⠀⠀⠀⠺⣯⡈⠋⠀⣧⡀⠀⠀⠀⠀⠀⠀⡿⠀⠀⠀⢠⡇⠀⠀⢀⡇⠀
+	⠀⢿⡀⠀⠀⠀⢻⡀⠀⠀⢳⡀⠀⠀⠀⢰⠀⠀⣿⠠⣿⡞⠳⡄⠀⠀⠈⠑⠂⠤⠘⠳⠿⠿⠃⣊⣉⣁⡀⠊⠻⠾⠿⣏⠁⠀⠀⠀⠀⠀⢸⠃⠀⠀⠀⡾⠁⠀⠀⣼⠇⠀
+	⠀⠘⣇⠀⠀⠀⠀⢧⠀⠀⠈⢷⠀⠀⠀⠘⠁⡄⡿⣶⢶⣽⡿⡀⠀⢿⣿⣹⣿⢣⣶⠆⠠⣿⡋⣷⣦⠿⢿⣷⢀⡐⠁⠀⠀⠀⠀⠀⠀⣠⠇⠀⠀⠀⢰⠃⠀⠀⢰⡟⠀⠀
+	⠀⠀⢻⣦⠀⠀⠀⢀⣠⣄⠀⠈⢳⡀⠀⠀⠀⠀⠉⠛⠀⠢⠄⡀⣀⣀⠙⡳⣦⡀⠹⣆⠀⠛⡳⡶⣤⠼⠿⠊⠁⠀⠀⠀⠀⠀⠀⠀⣰⠋⠀⠀⢄⡀⠀⠀⠀⢀⡿⠁⠀⠀
+	⠀⠀⠀⢻⣆⢠⡴⠛⡅⢈⡆⠀⠀⠱⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠄⠀⠉⠈⠈⠙⠛⠋⠈⠛⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡼⠃⠀⢀⣀⣀⣙⣣⣤;\n");
+	print(color("reset"));
+}
 
 # create the build directory
 make_path($build, $bin);
@@ -1955,8 +1984,20 @@ die "$inat_table is missing; generate it on a host with awk first\n"
 	unless -s $inat_table;
 print("[*] using $inat_table...\n");
 
-# fix: generate early prototypes.h for avoiding any error related to the compilation of 'merged_functions.h'
-$proto_header = "$include/$proto_gen";
+# Windows keeps generated headers in the staged tree, including on build failure.
+$virtual_compilation_folder = $windows_support
+	? tempdir("out_XXXX", DIR => $build, CLEANUP => 1)
+	: tempdir("out_XXXX", CLEANUP => 0);
+my $staged_include = "$virtual_compilation_folder/$include";
+my $generated_include = $windows_support ? $staged_include : $include;
+make_path("$virtual_compilation_folder/$build");
+foreach(qw(inc src arch)){
+	print("[*] transferring $_ to the runtime struct converter...\n");
+	copy_tree($_, "$virtual_compilation_folder/$_");
+}
+
+# Generate the declarations required by the merged stubs.
+$proto_header = "$generated_include/$proto_gen";
 {
 	open(my $early_fh, '>', $proto_header) or die $!;
 	print $early_fh "/* Copyright (C) Edoardo Mantovani - All Rights Reserved\n";
@@ -1977,14 +2018,7 @@ $proto_header = "$include/$proto_gen";
 	close($early_fh) or die $!;
 }
 
-# generate the tempdir used for storing the files with the converted struct fields access
-$virtual_compilation_folder = tempdir("out_XXXX", CLEANUP => 0);
-make_path("$virtual_compilation_folder/$build");
-
-foreach(qw(inc src arch)){
-	print("[*] transferring $_ to the runtime struct converter...\n");
-	copy_tree($_, "$virtual_compilation_folder/$_");
-}
+copy($proto_header, "$staged_include/$proto_gen") or die $! unless $windows_support;
 
 $merged_source = "$virtual_compilation_folder/$build/merged_functions.c";
 merge_rewritten_function_stubs($virtual_compilation_folder, $merged_source);
@@ -2008,10 +2042,10 @@ print("[*] starting to modify the struct fields!\n");
 %used_fields_by_struct = collect_used_fields(@sources);
 $total_struct_number = scalar(keys %used_fields_by_struct);
 
-$offsets = "$include/struct_offset.h";
+$offsets = "$generated_include/struct_offset.h";
 print("[*] generating the struct_offset.h header!\n");
 emit_runtime_struct_header($offsets, $offset_generation_file);
-copy($offsets, "$virtual_compilation_folder/$include/" . basename($offsets)) or die $!;
+copy($offsets, "$staged_include/struct_offset.h") or die $! unless $windows_support;
 
 # second iteration:
 # 1) process header files under "./inc/"
@@ -2048,11 +2082,16 @@ print("[*] conversion finished!\n");
 emit_distro_offsets_adapter($distro_offsets_source, "$virtual_compilation_folder/$include/$distro_offsets_header");
 
 $final_stub = "merged_functions.o";
+my $merged_object = $windows_support
+	? "$virtual_compilation_folder/$build/$final_stub"
+	: "$build/$final_stub";
+my @stub_compile = (@gcc_params, "-I./$staged_include", @gcc_stub_params,
+	"-include", "$staged_include/$win_layer", "-c", $merged_source, "-o", $merged_object);
 if($verbose){
-	print("$compiler @gcc_params -I./$virtual_compilation_folder/$include @gcc_stub_params -include $virtual_compilation_folder/$include/$win_layer -c $merged_source -o $build/$final_stub\n");
+	print("$compiler @stub_compile\n");
 }
 
-# still need to decide if mantain this or not
+# still need to decide if mantain this or not (probably not..)
 if($enable_exported_symbols_tracing){
 	die "--trace requires spatch and is not supported by the minimal Windows build\n"
 		if $is_native_windows;
@@ -2077,34 +2116,18 @@ if($enable_exported_symbols_tracing){
 	}
 }
 
-system("$compiler @gcc_params -I./$virtual_compilation_folder/$include @gcc_stub_params -include $virtual_compilation_folder/$include/$win_layer -c $merged_source -o $build/$final_stub") == 0
-	or die "failed to compile $final_stub\n";
-push(@built_objects, "$build/$final_stub");
+system { $compiler } $compiler, @stub_compile;
+die "failed to compile $final_stub\n" if $? != 0;
+push(@built_objects, $merged_object);
 print("[*] compiling $final_stub\n");
-
-my $final_obj_line = join(' ', @built_objects);
-
 print("[*] compiling $final_program\n");
-if($verbose){
-	print("$compiler @gcc_params @gcc_final_params -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $source/$main -o $bin/$final_program $final_obj_line @gcc_final_linkings");
-	print("\n");
-}
-
-# update: as the last step, if '--enable-fw' is enabled, creates an additional header which contains the byte arrays obtained via xxd of the firmwares
-$fw_header = "$include/fw.h";
-
-if($enable_firmware_builtin){
-	push(@gcc_final_params, "-include $fw_header ");
-	push(@gcc_final_params, "-DUSE_BUILTIN_FIRMWARE ");
-}
-
 print("[*] creating the global callback table...\n");
 
 # set the symbols total entries to a specific value (quite high, must support at least 4096 different symbols,
 # 450+ from my implementation + every possible other symbol present in complex wifi drivers, at least 1k
 $sym_total_entries = 4096;
 
-$cb_header = "$include/$cb_table";
+$cb_header = "$generated_include/$cb_table";
 open(FH, '>', $cb_header) or die $!;
 print FH "/* Copyright (C) Edoardo Mantovani - All Rights Reserved\n";
 print FH " * Unauthorized copying of this file, via any medium is strictly prohibited\n";
@@ -2113,7 +2136,6 @@ print FH " */\n\n";
 print FH "/* automatically generated file, don't edit! */\n\n";
 print FH "struct internal_cb_table sym_table[$sym_total_entries] = {\n";
 
-$proto_header = "$include/$proto_gen";
 open(PROTO, '>', $proto_header) or die $!;
 print PROTO "/* Copyright (C) Edoardo Mantovani - All Rights Reserved\n";
 print PROTO " * Unauthorized copying of this file, via any medium is strictly prohibited\n";
@@ -2124,13 +2146,13 @@ print PROTO "/* automatically generated file, don't edit! */\n\n";
 $find_command_arg = q{-name "*.c"};
 my %merged_symbol_sizes = ();
 if($windows_support){
-	foreach my $line (capture_command($readelf, "-S", "--size-sort", "--radix=x", "$build/merged_functions.o")) {
+	foreach my $line (capture_command($readelf, "-S", "--size-sort", "--radix=x", $merged_object)) {
 		my @columns = split(' ', $line);
 		next if @columns < 4;
 		$merged_symbol_sizes{$columns[-1]} = "0x" . $columns[1];
 	}
 }else{
-	foreach my $line (capture_command($readelf, "-sW", "$build/merged_functions.o")) {
+	foreach my $line (capture_command($readelf, "-sW", $merged_object)) {
 		my @columns = split(' ', $line);
 		next if @columns < 8 || $columns[0] !~ /:\z/;
 		$merged_symbol_sizes{$columns[7]} = $columns[2];
@@ -2177,34 +2199,41 @@ print FH "};";
 close(FH) or die $!;
 close(PROTO) or die $!;
 
-copy($cb_header, "$virtual_compilation_folder/$include/" . basename($cb_header)) or die $!;
-copy($proto_header, "$virtual_compilation_folder/$include/" . basename($proto_header)) or die $!;
+unless ($windows_support) {
+	copy($cb_header, "$staged_include/$cb_table") or die $!;
+	copy($proto_header, "$staged_include/$proto_gen") or die $!;
+}
 
+# the fastpath compilation isn't necessary anymore... plan to delete it soon (hopefully)
 FASTJUMP:
 # this is a fastpath: if we have already compiled everything and we are re-running the Build.pl script, just assign again $virtual_compilation_folder and jump from this point.
-if($enable_fast_compilation){
+if($enable_fast_compilation && !$windows_support){
 	foreach (sort grep { -d $_ } glob("out_*")) {
 		$iterator = $_;
 		$virtual_compilation_folder = $iterator;
 		last;
 	}
+	$staged_include = "$virtual_compilation_folder/$include";
 	print("-- $virtual_compilation_folder/build/merged_functions.o\n");
 	$iterator .= "/build/merged_functions.o";
 	# check if exist 'merged_functions.c' or 'merged_functions.o'
 	if(-e $iterator){
-		$final_obj_line = $iterator;
+		@built_objects = ($iterator);
 	}
 }
+# include in the compilation command line the fake headers
+my @main_compile = (@gcc_params, "-I./$virtual_compilation_folder/$arch", "-I./$staged_include", "$virtual_compilation_folder/$source/$main");
+my $main_object = $windows_support ? "$virtual_compilation_folder/$build/main.o" : "$bin/$final_program";
 print("[*] compiling main.c...\n");
-system("$compiler @gcc_params -c -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program") == 0
-	or die "failed to compile $main\n";
-# now reads the defined symbols under /bin/exsul
+system { $compiler } $compiler, @main_compile, "-c", "-o", $main_object;
+die "failed to compile $main\n" if $? != 0;
+# Read the symbols defined by the preliminary main object.
 remove_last_line($cb_header);
 open(FH, '>>', $cb_header) or die $!;
 
 my @cmd = $windows_support
-	? capture_command($readelf, "-S", "--defined-only", "--radix=x", "$bin/$final_program")
-	: capture_command($readelf, "-sW", "$bin/$final_program");
+	? capture_command($readelf, "-S", "--size-sort", "--defined-only", "--radix=x", $main_object)
+	: capture_command($readelf, "-sW", $main_object);
 
 foreach my $iterator (@cmd){
 	chomp($iterator);
@@ -2216,7 +2245,7 @@ foreach my $iterator (@cmd){
 	my @columns = split(' ', $iterator);
 	if ($windows_support) {
 		next if @columns < 4 || $columns[2] !~ /^[TtWw]$/;
-		$sym_size = $columns[1];
+		$sym_size = "0x" . $columns[1];
 		$sym_name = $columns[-1];
 	} else {
 		next if @columns < 8 || $iterator =~ /\bUND\b/ || $columns[3] ne "FUNC";
@@ -2239,20 +2268,24 @@ print FH "    [$cb_counter] = { .function_name = NULL, .function_ptr = NULL },\n
 print FH "};\n\n";
 close(FH) or die $!;
 print("[*] global callback table generated...\n");
-# now delete 'exsul'
-unlink("$bin/$final_program") or die "cannot remove temporary $bin/$final_program: $!";
-# copy the new 'cb_table.h' in the out directory
-copy("$include/$cb_table", "$virtual_compilation_folder/$include/$cb_table") or die $!;
-# now run the real compilation command
-system("$compiler @gcc_params @gcc_final_params -I./$virtual_compilation_folder/$arch -I./$virtual_compilation_folder/$include $virtual_compilation_folder/$source/$main -o $bin/$final_program $final_obj_line @gcc_final_linkings") == 0
-	or die "failed to link $final_program\n";
-if($windows_support){
-	foreach my $dll (@windows_runtime_dlls){
-		if(-e $dll){
-			copy($dll, "$bin/" . basename($dll)) or die $!;
-		}
-	}
+unlink($main_object) or die "cannot remove temporary $main_object: $!";
+my @link = (@main_compile, @gcc_final_params, @built_objects, "-o", "$bin/$final_program");
+if ($enable_firmware_builtin) {
+	my $firmware_asm = "$virtual_compilation_folder/$build/builtin_firmware.S";
+	write_builtin_firmware($firmware_asm);
+	push(@link, $firmware_asm);
 }
+if ($windows_support) {
+	my $tcc_compat = "$virtual_compilation_folder/$build/tcc_crt_compat.c";
+	write_windows_tcc_compat($tcc_compat);
+	push(@link, $tcc_compat);
+} else {
+	copy($cb_header, "$staged_include/$cb_table") or die $!;
+}
+push(@link, @gcc_final_linkings);
+print("$compiler @link\n") if $verbose;
+system { $compiler } $compiler, @link;
+die "failed to link $final_program\n" if $? != 0;
 print("[*] compilation finished, output build available under ./bin!\n");
 # if the 'strip' option is enabled, provide to strip the final executable by automatically choosing the 'strip' executable at runtime
 if($strip){

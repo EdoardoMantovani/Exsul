@@ -1345,6 +1345,17 @@ struct dmi_device {
 
 struct module_controller;
 extern struct module_controller director;
+
+/* under Windows, always enable the builtin firmware feature */
+#ifdef _WIN64
+#define USE_BUILTIN_FIRMWARE 1
+static const struct builtin_firmware {
+	const char *name;
+	const unsigned char *data;
+	size_t size;
+} builtin_firmware[];
+#endif
+
 /* put here the typedefs for the pcie layer */
 #if defined(_WIN64) || defined(__x86_64__) || defined(__aarch64__) || defined(_M_ARM64)
 typedef u64 dma_addr_t;

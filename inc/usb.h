@@ -558,6 +558,30 @@ static int check_usb_presence(void){
 	struct usb_device_id *id = NULL;
 	libusb_device_handle *check_usb_handler = NULL;
 
+	#ifdef _WIN64
+	ssize_t count = 0;
+
+	if(director.usb_dev != NULL){
+		/* WinUSB can reject a second open while our handle is active. */
+		libusb_device *active = libusb_get_device(director.usb_dev);
+		libusb_device **devices = NULL;
+		count = libusb_get_device_list(director.usb_ctx, &devices);
+		if(count < 0){
+			ret = -EIO;
+			return ret;
+		}
+		ret = -ENODEV;
+		for(ssize_t i = 0; i < count; i++){
+			if(devices[i] == active){
+				ret = 0;
+				break;
+			}
+		}
+		libusb_free_device_list(devices, 1);
+		return ret;
+	}
+	#endif
+
 	id = director.usb_device_id;
 	if(id != NULL && id->idVendor != 0 && id->idProduct != 0){
 		check_usb_handler = libusb_open_device_with_vid_pid(director.usb_ctx, id->idVendor, id->idProduct);

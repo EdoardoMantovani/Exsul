@@ -553,10 +553,24 @@ void arch__const_udelay(unsigned long xloops){
 	__delay(++xloops);
 }
 
+#ifdef _WIN64
+struct x86_64_windows_module_data {
+	u64 stack_guard;
+	u64 kmalloc_seed;
+	typeof(kmalloc_caches) kmalloc_cache_table;
+	struct workqueue_struct *system_workqueue;
+};
+#endif
+
 void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thunk){
 	unsigned int offset = 0;
 	#ifdef _WIN64
+	/* The empty entry hook runs before the caller's arguments are saved. */
+	return_thunk |= target_stub == (void *)__fentry__;
 	const unsigned int trampoline_size = abi_bridge && !return_thunk ? 160 : 16;
+	if (target_stub == (void *)__stack_chk_fail) {
+		target_stub = (void *)abort;
+	}
 	#else
 	const unsigned int trampoline_size = abi_bridge ? 128 : 16;
 	#endif
@@ -581,6 +595,15 @@ void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thu
 			PROT_READ | PROT_WRITE | PROT_EXEC,
 			PT_LOAD,
 			director.module_allocation_list);
+		#ifdef _WIN64
+		/* special case for 'random_kmalloc_seed' under Windows!! */
+		struct x86_64_windows_module_data *data = NULL;
+		data = (void *)director.trampoline_area;
+		data->kmalloc_seed = random_kmalloc_seed;
+		memcpy(data->kmalloc_cache_table, kmalloc_caches, sizeof(data->kmalloc_cache_table));
+		data->system_workqueue = system_wq;
+		director.trampoline_used = ALIGN(sizeof(*data), 16);
+		#endif
 	}
 
 	if (director.trampoline_used + trampoline_size > TRAMP_REGION_SIZE){
@@ -596,7 +619,7 @@ void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thu
 		return current_stub;
 	}
 	#ifdef _WIN64
-	if(abi_bridge){
+	if(abi_bridge == true){
 		/* Linux modules use SysV while native Windows stubs use Microsoft x64. */
 		current_stub[offset++] = 0x49; /* mov r10, rdx */
 		current_stub[offset++] = 0x89;
@@ -604,10 +627,23 @@ void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thu
 		current_stub[offset++] = 0x49; /* mov r11, rcx */
 		current_stub[offset++] = 0x89;
 		current_stub[offset++] = 0xCB;
-		current_stub[offset++] = 0x48; /* sub rsp, 0x78 */
+		/* Linux can enter with only 8-byte alignment. Save its original argument frame. */
+		current_stub[offset++] = 0x48; /* mov rax, rsp */
+		current_stub[offset++] = 0x89;
+		current_stub[offset++] = 0xE0;
+		current_stub[offset++] = 0x48; /* and rsp, -16 */
+		current_stub[offset++] = 0x83;
+		current_stub[offset++] = 0xE4;
+		current_stub[offset++] = 0xF0;
+		current_stub[offset++] = 0x48; /* sub rsp, 0x70 */
 		current_stub[offset++] = 0x83;
 		current_stub[offset++] = 0xEC;
-		current_stub[offset++] = 0x78;
+		current_stub[offset++] = 0x70;
+		current_stub[offset++] = 0x48; /* mov [rsp + 0x60], rax */
+		current_stub[offset++] = 0x89;
+		current_stub[offset++] = 0x44;
+		current_stub[offset++] = 0x24;
+		current_stub[offset++] = 0x60;
 		current_stub[offset++] = 0x4C; /* mov [rsp + 0x20], r8 */
 		current_stub[offset++] = 0x89;
 		current_stub[offset++] = 0x44;
@@ -618,24 +654,6 @@ void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thu
 		current_stub[offset++] = 0x4C;
 		current_stub[offset++] = 0x24;
 		current_stub[offset++] = 0x28;
-
-		/* Copy SysV stack arguments 7..12 into Microsoft argument slots 7..12. */
-		for (unsigned int arg = 0; arg < 6; arg++) {
-			unsigned int source = 0x80 + arg * 8;
-			unsigned int destination = 0x30 + arg * 8;
-
-			current_stub[offset++] = 0x48; /* mov rax, [rsp + source] */
-			current_stub[offset++] = 0x8B;
-			current_stub[offset++] = 0x84;
-			current_stub[offset++] = 0x24;
-			*(u32 *)(current_stub + offset) = source;
-			offset += sizeof(u32);
-			current_stub[offset++] = 0x48; /* mov [rsp + destination], rax */
-			current_stub[offset++] = 0x89;
-			current_stub[offset++] = 0x44;
-			current_stub[offset++] = 0x24;
-			current_stub[offset++] = destination;
-		}
 
 		current_stub[offset++] = 0x48; /* mov rcx, rdi */
 		current_stub[offset++] = 0x89;
@@ -649,16 +667,30 @@ void *x86_64_make_trampoline(void *target_stub, bool abi_bridge, bool return_thu
 		current_stub[offset++] = 0x4D; /* mov r9, r11 */
 		current_stub[offset++] = 0x89;
 		current_stub[offset++] = 0xD9;
+
+		/* Copy stack arguments from the original SysV frame. */
+		for (unsigned int arg = 0; arg < 6; arg++) {
+			current_stub[offset++] = 0x4C; /* mov r10, [rax + source] */
+			current_stub[offset++] = 0x8B;
+			current_stub[offset++] = 0x50;
+			current_stub[offset++] = 0x08 + arg * 8;
+			current_stub[offset++] = 0x4C; /* mov [rsp + destination], r10 */
+			current_stub[offset++] = 0x89;
+			current_stub[offset++] = 0x54;
+			current_stub[offset++] = 0x24;
+			current_stub[offset++] = 0x30 + arg * 8;
+		}
 		current_stub[offset++] = 0x48; /* movabs rax, target_stub */
 		current_stub[offset++] = 0xB8;
 		*(u64 *)(current_stub + offset) = (u64)(uintptr_t)target_stub;
 		offset += sizeof(u64);
 		current_stub[offset++] = 0xFF; /* call rax */
 		current_stub[offset++] = 0xD0;
-		current_stub[offset++] = 0x48; /* add rsp, 0x78 */
-		current_stub[offset++] = 0x83;
-		current_stub[offset++] = 0xC4;
-		current_stub[offset++] = 0x78;
+		current_stub[offset++] = 0x48; /* mov rsp, [rsp + 0x60] */
+		current_stub[offset++] = 0x8B;
+		current_stub[offset++] = 0x64;
+		current_stub[offset++] = 0x24;
+		current_stub[offset++] = 0x60;
 		current_stub[offset++] = 0xC3; /* ret */
 		__builtin___clear_cache((char *)current_stub, (char *)current_stub + trampoline_size);
 		return current_stub;
@@ -2521,20 +2553,89 @@ int module_finalize(const Elf(Ehdr) *hdr, const Elf(Shdr) *sechdrs, struct modul
         return 0;
 }
 
+/* THIS needs to be completely rewritten.. the code is at least 1 year old */
 int __write_relocate_add(Elf(Shdr) *sechdrs, const char *strtab, unsigned int symindex, unsigned int relsec,  struct module *mod, void *(*write)(void *dest, const void *src, size_t len), bool apply){
-        unsigned int i                                  = 0;
-        Elf(Rela) *rel                                  = (void *)sechdrs[relsec].sh_addr;
-        Elf(Sym) *sym                                   = NULL;
-        void *loc                                       = NULL;
-        u64 val                                         = 0ULL;
-        u64 zero                                        = 0ULL;
+        unsigned int i = 0;
+        Elf(Rela) *rel = (void *)sechdrs[relsec].sh_addr;
+        Elf(Sym) *sym = NULL;
+        void *loc = NULL;
+        u64 val = 0ULL;
+        u64 zero = 0ULL;
 	size_t size = 0;
         for (i = 0; i < sechdrs[relsec].sh_size / sizeof(*rel); i++) {
-		size					= 0;
+		size = 0;
 
-                loc					= (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr + rel[i].r_offset;
-                sym					= (Elf(Sym) *)sechdrs[symindex].sh_addr + ELF64_R_SYM(rel[i].r_info);
-                val					= sym->st_value + rel[i].r_addend;
+                loc = (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr + rel[i].r_offset;
+                sym = (Elf(Sym) *)sechdrs[symindex].sh_addr + ELF64_R_SYM(rel[i].r_info);
+                val = sym->st_value + rel[i].r_addend;
+
+		#ifdef _WIN64
+		u8 *guard_insn = NULL;
+		const Elf(Shdr) *target_section = &sechdrs[sechdrs[relsec].sh_info];
+		unsigned int reloc_type = ELF64_R_TYPE(rel[i].r_info);
+		const char *symbol_name = strtab + sym->st_name;
+		if (reloc_type == R_X86_64_PC32 && (target_section->sh_flags & SHF_EXECINSTR) &&
+		    strcmp(symbol_name, "__preempt_count") == 0 && rel[i].r_addend == -8 &&
+		    rel[i].r_offset >= 3 && rel[i].r_offset <= target_section->sh_size &&
+		    target_section->sh_size - rel[i].r_offset >= 8) {
+			/* Match addl $0x200,%gs:disp32(%rip). Exsul's BH enable is also a no-op. */
+			const u8 bh_disable[] = {0x65, 0x81, 0x05, 0, 0, 0, 0, 0, 2, 0, 0};
+			const u8 nops[] = {BYTES_NOP5, BYTES_NOP6};
+			u8 *insn = (u8 *)loc - 3;
+			if (memcmp(insn, apply ? bh_disable : nops, sizeof(bh_disable)) == 0) {
+				write(insn, apply ? nops : bh_disable, sizeof(bh_disable));
+				continue;
+			}
+		}
+		bool is_guard = reloc_type == R_X86_64_PC32 &&
+			(target_section->sh_flags & SHF_EXECINSTR) &&
+			strcmp(symbol_name, "__ref_stack_chk_guard") == 0;
+		bool is_kmalloc_seed = strcmp(symbol_name, "random_kmalloc_seed") == 0;
+		bool is_system_wq = strcmp(symbol_name, "system_wq") == 0;
+		if (is_guard || (sym->st_shndx == SHN_UNDEF &&
+		    (is_kmalloc_seed || is_system_wq || strcmp(symbol_name, "kmalloc_caches") == 0))) {
+			struct x86_64_windows_module_data *data = (void *)director.trampoline_area;
+			if (data == NULL) {
+				printf("%s: no Windows module storage for %s\n", mod->name, symbol_name);
+				return -ENOEXEC;
+			}
+			uintptr_t target = is_kmalloc_seed ? (uintptr_t)&data->kmalloc_seed :
+				(uintptr_t)data->kmalloc_cache_table;
+			if (is_system_wq) {
+				target = (uintptr_t)&data->system_workqueue;
+			}
+			if (is_guard) {
+				if (rel[i].r_addend != -4 || rel[i].r_offset < 4 ||
+				    rel[i].r_offset > target_section->sh_size ||
+				    target_section->sh_size - rel[i].r_offset < sizeof(int32_t)) {
+					printf("%s: invalid Windows stack guard relocation\n", mod->name);
+					return -ENOEXEC;
+				}
+				guard_insn = (u8 *)loc - 4;
+				if (guard_insn[0] != (apply ? 0x65 : 0x3e) ||
+				    (guard_insn[1] & 0xf8) != 0x48 ||
+				    (guard_insn[2] != 0x8b && guard_insn[2] != 0x2b) ||
+				    (guard_insn[3] & 0xc7) != 0x05) {
+					printf("%s: unsupported Windows stack guard instruction\n", mod->name);
+					return -ENOEXEC;
+				}
+				if (data->stack_guard == 0) {
+					u64 guard;
+					if (getrandom(&guard, sizeof(guard), 0) != sizeof(guard)) {
+						return -EIO;
+					}
+					data->stack_guard = guard | 1;
+				}
+				target = (uintptr_t)&data->stack_guard;
+			}
+			val = target + rel[i].r_addend;
+			u64 encoded = reloc_type == R_X86_64_PC32 ? val - (uintptr_t)loc : val;
+			if ((reloc_type == R_X86_64_PC32 || reloc_type == R_X86_64_32S) &&
+			    (int64_t)encoded != (int32_t)encoded) {
+				goto overflow;
+			}
+		}
+		#endif
 
                 switch (ELF64_R_TYPE(rel[i].r_info)) {
                         case R_X86_64_NONE:
@@ -2583,13 +2684,22 @@ int __write_relocate_add(Elf(Shdr) *sechdrs, const char *strtab, unsigned int sy
                         }
                         write(loc, &zero, size);
                 }
+		#ifdef _WIN64
+		if (guard_insn != NULL) {
+			/* DS is ignored in 64-bit mode. Keep the instruction length and preserve GS. */
+			u8 segment = apply ? 0x3e : 0x65;
+			write(guard_insn, &segment, sizeof(segment));
+		}
+		#endif
         }
 
         return 0;
 
-overflow:
+	overflow:
+	#ifdef ENABLE_DBG_PRINT
         printf("overflow in relocation type %d val %lx name %s\n", (int)ELF64_R_TYPE(rel[i].r_info), val, (unsigned char *)(strtab + sym->st_name));
         printf("`%s' likely not compiled with -mcmodel=kernel\n", mod->name);
+	#endif
         return -ENOEXEC;
 }
 

@@ -3,9 +3,15 @@ void ieee80211_unregister_hw(struct ieee80211_hw *hw){
 	struct ieee80211_vif *vif = NULL;
 	struct ieee80211_local *local = NULL;
 	struct cfg80211_registered_device *rdev = NULL;
+	#ifdef _WIN64
+	void (LINUX_ABI *stop)(struct ieee80211_hw *hw, bool suspend) = NULL;
+	void (LINUX_ABI *cancel_hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
+	void (LINUX_ABI *remove_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
+	#else
 	void (*stop)(struct ieee80211_hw *hw, bool suspend) = NULL;
 	void (*cancel_hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
 	void (*remove_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
+	#endif
 
 	local = director.ieee80211_local;
 	if(local == NULL || hw != local->ieee80211_hw){

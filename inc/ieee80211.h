@@ -9624,7 +9624,11 @@ static inline int ieee80211_update_rx_filter(struct ieee80211_local *local, unsi
 	unsigned int new_flags = 0;
 	unsigned int changed_flags = 0;
 	struct ieee80211_ops *ops = NULL;
+	#ifdef _WIN64
+	void (LINUX_ABI *configure_filter)(struct ieee80211_hw *, unsigned int, unsigned int *, u64) = NULL;
+	#else
 	void (*configure_filter)(struct ieee80211_hw *, unsigned int, unsigned int *, u64) = NULL;
+	#endif
 
 	ops = director.ieee80211_ops;
 	if (local == NULL || local->ieee80211_hw == NULL || ops == NULL){
@@ -12953,6 +12957,11 @@ static void cfg80211_process_wiphy_works(struct cfg80211_registered_device *rdev
 			}
 			continue;
 		}
+		#ifdef _WIN64
+		if(windows_is_mapped_callback((const void *)func)){
+			((void (LINUX_ABI *)(struct wiphy *, struct wiphy_work *))func)(rdev->wiphy, wk);
+		}else
+		#endif
 		func(rdev->wiphy, wk);
 
 		if (wk == end){
@@ -13271,6 +13280,12 @@ static void __iterate_interfaces(struct ieee80211_local *local, u32 iter_flags, 
 		goto end;
 	}
 
+	#ifdef _WIN64
+	if(windows_is_mapped_callback((const void *)iterator)){
+		((void (LINUX_ABI *)(void *, u8 *, struct ieee80211_vif *))iterator)(data, ieee80211_vif->addr, ieee80211_vif);
+		goto end;
+	}
+	#endif
 	iterator(data, ieee80211_vif->addr, ieee80211_vif);
 	end:
 }
@@ -15098,12 +15113,13 @@ static int fill_hw_scan_req(struct ieee80211_scan_request *scan_req){
 }
 
 /* start_hw_scan: fill the parameters and invoke the 'hw_scan' callback from 'ieee80211_ops' */
-static int start_hw_scan(struct ieee80211_local *local,
-			 int (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_scan_request *req),
-			 void (*cancel_hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif)){
+static int start_hw_scan(struct ieee80211_local *local, int (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_scan_request *req), void (*cancel_hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif)){
 	int ret = 0;
 	u32 n_channels = 0;
 	struct ieee80211_scan_request *scan_req = NULL;
+	#ifdef _WIN64                                                                                                                                                                                                                                                                                                                                                                                                                                 int (LINUX_ABI *driver_hw_scan)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_scan_request *)
+	int (LINUX_ABI *driver_hw_scan)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_scan_request *) = NULL;
+	#endif
 
 	if (local == NULL || local->wiphy == NULL || local->ieee80211_hw == NULL || local->ieee80211_vif == NULL || hw_scan == NULL){
 		ret = -EINVAL;
@@ -15151,7 +15167,12 @@ static int start_hw_scan(struct ieee80211_local *local,
 	scan_cache_reset();
 	atomic_store(&director.scan_in_progress, true);
 
+	#ifdef _WIN64
+	driver_hw_scan = (void *)hw_scan;
+	ret = driver_hw_scan(local->ieee80211_hw, local->ieee80211_vif, scan_req);
+	#else
 	ret = hw_scan(local->ieee80211_hw, local->ieee80211_vif, scan_req);
+	#endif
 	if (ret == 0){
 		scan_watchdog_start(local, cancel_hw_scan);
 	}

@@ -13,6 +13,29 @@ int request_firmware(const struct firmware **firmware_p, const char *name, void 
 		return ret;
 	}
 	*firmware_p = NULL;
+
+	#ifdef USE_BUILTIN_FIRMWARE
+	for (const struct builtin_firmware *entry = builtin_firmware; entry->name; entry++) {
+		if (strcmp(entry->name, name) != 0) {
+			continue;
+		}
+		fw = calloc(1, sizeof(*fw));
+		if (fw == NULL) {
+			ret = -ENOMEM;
+			return ret;
+		}
+		buf = malloc(entry->size);
+		if (buf == NULL) {
+			free(fw);
+			ret = -ENOMEM;
+			return ret;
+		}
+		memcpy(buf, entry->data, entry->size);
+		fw->size = entry->size;
+		goto loaded;
+	}
+	#endif
+
 	/* for now this is a temp fix, seems that the standard snprintf crash, so I had to reimplement it in my src/main.c */
 	ret = snprintf(fw_path, sizeof(fw_path), "%s%s", DEFAULT_FW_PATH, name);
 	if(ret < 0 || ret >= sizeof(fw_path)){
@@ -76,6 +99,9 @@ int request_firmware(const struct firmware **firmware_p, const char *name, void 
         close(fd);
 
 	fw->size = (size_t)st.st_size;
+	#ifdef USE_BUILTIN_FIRMWARE
+loaded:
+	#endif
 	fw->data = buf;
 	fw->priv = NULL;
 

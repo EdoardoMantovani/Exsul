@@ -9,7 +9,11 @@ int wiphy_register(struct wiphy *wiphy){
 	struct ieee80211_ops *ieee80211_ops = NULL;
 	struct ieee80211_supported_band *sband = NULL;
 	struct cfg80211_registered_device *rdev = NULL;
+	#ifdef _WIN64
+	void (LINUX_ABI *reg_notifier)(struct wiphy *wiphy, struct regulatory_request *request) = NULL;
+	#else
 	void (*reg_notifier)(struct wiphy *wiphy, struct regulatory_request *request) = NULL;
+	#endif
 
 	local = director.ieee80211_local;
 	rdev = director.rdev;
@@ -33,10 +37,8 @@ int wiphy_register(struct wiphy *wiphy){
 
 	ifmodes = wiphy->interface_modes;
 
-	if (ieee80211_ops != NULL &&
-	    (wiphy->interface_modes & BIT(NL80211_IFTYPE_NAN)) &&
-	    (!ieee80211_ops->start_nan || !ieee80211_ops->stop_nan ||
-	     !ieee80211_ops->add_nan_func || !ieee80211_ops->del_nan_func ||
+	if (ieee80211_ops != NULL && (wiphy->interface_modes & BIT(NL80211_IFTYPE_NAN)) &&
+	    (!ieee80211_ops->start_nan || !ieee80211_ops->stop_nan || !ieee80211_ops->add_nan_func || !ieee80211_ops->del_nan_func ||
 	     !(wiphy->nan_supported_bands & BIT(NL80211_BAND_2GHZ)))){
 		#ifdef ENABLE_DBG_PRINT
 		printf("[!] missing callbacks in ieee80211_ops!\n");

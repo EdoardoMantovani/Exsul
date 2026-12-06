@@ -533,6 +533,14 @@ static void tasklet_subsystem_shutdown(void){
 	end:
 }
 
+#ifdef _WIN64
+static inline bool windows_is_mapped_callback(const void *callback){
+	MEMORY_BASIC_INFORMATION region = {};
+
+	return VirtualQuery(callback, &region, sizeof(region)) && region.Type == MEM_MAPPED;
+}
+#endif
+
 /*
  * worker_thread - the worker thread function
  * @__worker: self
@@ -576,6 +584,13 @@ static void *worker_thread(void *arg){
 			pthread_mutex_unlock(&director.usb_io_lock);
 			if (work_func != NULL && (uintptr_t)work_func > 4096){
 				fflush(stdout);
+				#ifdef _WIN64
+				/* ELF module callbacks are mapped separately from native PE code. */
+				if(windows_is_mapped_callback((const void *)work_func)){
+					/* very dirty solution.. need to work more on this */
+					((void (LINUX_ABI *)(struct work_struct *))work_func)(work);
+				}else
+				#endif
 				work_func(work);
 			}
 			pthread_mutex_lock(&wq->lock);

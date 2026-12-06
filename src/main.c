@@ -832,6 +832,7 @@ static int usb_disk_modeswitch(struct module_controller *controller){
 	}
 
 	#ifndef _WIN64
+	/* USB quirks for Windows */
 	libusb_set_auto_detach_kernel_driver(controller->usb_dev, 1);
 	if(libusb_kernel_driver_active(controller->usb_dev, intf_num) == 1){
 		libusb_detach_kernel_driver(controller->usb_dev, intf_num);
@@ -2269,9 +2270,14 @@ static int simplify_symbols(struct module *mod, struct load_info *info) {
 			}
 			#endif
 			#ifdef _WIN64
-			/* Undefined kernel imports are commonly STT_NOTYPE on Windows. */
+			/* undefined kernel imports are commonly STT_NOTYPE on Windows */
 			needs_trampoline |= symbol_uses_plt32(info, i);
 			return_thunk = strcmp((char *)name, "__x86_return_thunk") == 0;
+			int indirect_reg = strstr((char *)name, "__x86_indirect_thunk_") == (char *)name ? reg_from_indirect_thunk(target) : -1;
+			if(indirect_reg >= 0){
+				needs_trampoline = true;
+				target_is_native_stub = false;
+			}
 			#endif
 			if (needs_trampoline) {
 				trampoline = x86_64_make_trampoline(target, target_is_native_stub, return_thunk);
@@ -2282,6 +2288,15 @@ static int simplify_symbols(struct module *mod, struct load_info *info) {
 					ret = -ENOMEM;
 					break;
 				}
+				#ifdef _WIN64
+				if(indirect_reg >= 0){
+					/* lfence; jmp *reg, leaving the Linux callback arguments intact. */
+					const u8 code[] = {0x0f, 0xae, 0xe8, 0x40 | (indirect_reg >> 3),
+						0xff, 0xe0 | (indirect_reg & 7)};
+					memcpy(trampoline, code, sizeof(code));
+					__builtin___clear_cache((char *)trampoline, (char *)trampoline + sizeof(code));
+				}
+				#endif
 				sym[i].st_value = (Elf64_Addr)(uintptr_t)trampoline;
 				#ifdef ENABLE_DBG_PRINT
 				printf("- resolved %-24s target=%p tramp=%p\n", name, target, trampoline);
@@ -2790,17 +2805,34 @@ void save_kernel_module_name(unsigned char *name){
 	end:
 }
 
+#ifdef _WIN64
+struct pe_module_image {
+	struct pe_module_image *next;
+	u32 size;
+	u8 bytes[];
+};
+
+static struct pe_module_image *pe_modules;
+static struct pe_module_image **pe_modules_tail = &pe_modules;
+
+static void pe_add_module(struct pe_module_image *image){
+	image->next = NULL;
+	*pe_modules_tail = image;
+	pe_modules_tail = &image->next;
+}
+#endif
+
 /* module_init: main entry point of the kernel "module_init" function, permits to load entirely a kernel module,
  * in our case instead, it will load it only in memory and wait for the function to run */
 int module_init(unsigned char *file_name, unsigned char *function_name, struct load_info *info) {
 	int ret = 0;
 	int fd = 0;
 	unsigned int file_size	= 0;
-	bool module_allocated = false;
-	struct module *mod = NULL;
-	char *after_dashes = NULL;
 	unsigned char *mapped_file = NULL;
 	unsigned char *tmp_mapped_file = NULL;
+	#ifdef _WIN64
+	struct pe_module_image *image = NULL;
+	#endif
 	struct stat file_stats = {};
 
 	if (file_name == NULL) {
@@ -2863,10 +2895,41 @@ int module_init(unsigned char *file_name, unsigned char *function_name, struct l
 	memcpy(mapped_file, tmp_mapped_file, file_size);
 	munmap(tmp_mapped_file, file_size);
 
+	#ifdef _WIN64
+	image = malloc(sizeof(*image) + file_size);
+	if(image == NULL){
+		munmap(mapped_file, file_size);
+		close(fd);
+		ret = -ENOMEM;
+		return ret;
+	}
+	image->size = file_size;
+	memcpy(image->bytes, mapped_file, file_size);
+	#endif
+	ret = load_module_image(mapped_file, file_size, fd, info);
+	munmap(mapped_file, file_size);
+	close(fd);
+	#ifdef _WIN64
+	if(ret == 0){
+		pe_add_module(image);
+	}else{
+		free(image);
+	}
+	#endif
+	return ret;
+}
+
+int load_module_image(u8 *mapped_file, unsigned int file_size, int fd, struct load_info *info){
+	int ret = 0;
+	struct module *mod = NULL;
+
 	director.fd = fd;
 	info->hdr = (Elf(Ehdr) *)mapped_file;
 	info->len = file_size;
-	elf_validity_cache_copy(info, 0);
+	ret = elf_validity_cache_copy(info, 0);
+	if(ret != 0){
+		return ret;
+	}
 	early_mod_check(info, 0);
 	update_kernel_version(get_modinfo(info, "vermagic"));
 
@@ -2890,7 +2953,6 @@ int module_init(unsigned char *file_name, unsigned char *function_name, struct l
 		}
 		#endif
 		if(ret != 0){
-			close(fd);
 			return ret;
 		}
 		goto skip_dwarf;
@@ -2917,7 +2979,6 @@ int module_init(unsigned char *file_name, unsigned char *function_name, struct l
 	#endif
 
 	skip_dwarf:
-	close(fd);
 
 	#ifdef ENABLE_DBG_PRINT
 	printf("[*] name %s\n", get_modinfo(info, "name"));
@@ -2934,7 +2995,6 @@ int module_init(unsigned char *file_name, unsigned char *function_name, struct l
 		ret = -EINVAL;
 		goto out_unmap;
 	}
-	module_allocated = true;
 	ret = percpu_modalloc(mod, info);
 	if (ret) {
 		#ifdef ENABLE_DBG_PRINT
@@ -2998,9 +3058,6 @@ int module_init(unsigned char *file_name, unsigned char *function_name, struct l
 	director.info = NULL;
 	director.loaded_lkm_num++;
 	out_unmap:
-	munmap(mapped_file, file_size);
-	mapped_file = NULL;
-	file_size = 0;
 	return ret;
 }
 
@@ -3032,7 +3089,7 @@ int initialize_director(struct module_controller *director, struct load_info **i
 	int ret = 0;
 
 	#ifndef _WIN64
-	/* get the page size of the current host */
+	/* get the page size of the current host, not valid under Windows */
 	director->page_size = sysconf(_SC_PAGESIZE);
 	#endif
 	director->runtime_generated_structs = &runtime_generated_structs;
@@ -3139,13 +3196,24 @@ int initialize_director(struct module_controller *director, struct load_info **i
 
 /* finalize_director: clean everything allocated in the main controller */
 void finalize_director(void){
-	struct allocation_list *allocation = NULL;
 	struct allocation_list *next = NULL;
+	#ifdef _WIN64
+	struct pe_module_image *image = NULL;
+	#endif
+	struct allocation_list *allocation = NULL;
 
 	if(atomic_exchange_explicit(&director.finalizing, true, memory_order_acq_rel)){
 		return;
 	}
 
+	#ifdef _WIN64
+	while(pe_modules != NULL){
+		image = pe_modules;
+		pe_modules = image->next;
+		free(image);
+	}
+	pe_modules_tail = &pe_modules;
+	#endif
 	stop_wifi_scan_thread();
 	wifi_connection_stop(director.ieee80211_local);
 	if(director.runtime_initialized){
@@ -3170,8 +3238,7 @@ void finalize_director(void){
 		free(director.info);
 		director.info = NULL;
 	}
-	/* Stop the libusb event thread BEFORE freeing USB resources it accesses;
-	 * otherwise Thread 3 races on the freed usb_device_ptr block. */
+	/* Stop the libusb event thread BEFORE freeing USB resources it accesses, otherwise Thread 3 races on the freed usb_device_ptr block. */
 	atomic_store_explicit(&director.libusb_thread_stop, true, memory_order_release);
 	if(usb_libusb_context() != NULL){
 		libusb_interrupt_event_handler(usb_libusb_context());
@@ -3241,8 +3308,7 @@ void finalize_director(void){
 		atomic_store(&director.tasklet_sync_state, 0);
 	}
 	cleanup_percpu(NULL);
-	/* Module code/data stays mapped until no callback can use it. Entries
-	 * marked MALLOC are borrowed native image segments, not heap pointers. */
+	/* Module code/data stays mapped until no callback can use it, entries marked MALLOC are borrowed native image segments, not heap pointers */
 	allocation = director.module_allocation_list;
 	director.module_allocation_list = NULL;
 	director.mod = NULL;
@@ -3631,10 +3697,15 @@ int fast_run_ieee80211_cb(enum fast_run_ops current_op) {
 	struct ieee80211_vif *ieee80211_vif = NULL;
 	struct ieee80211_vif *ieee80211_ap_vif = NULL;
 	struct ieee80211_vif *ieee80211_mon_vif = NULL;
+	#ifdef _WIN64
+	int (LINUX_ABI *start)(struct ieee80211_hw *hw) = NULL;
+	int (LINUX_ABI *add_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
+	#else
 	int (*start)(struct ieee80211_hw *hw) = NULL;
+	int (*add_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
+	#endif
 	void (*stop)(struct ieee80211_hw *hw, bool suspend) = NULL;
 	int (*suspend)(struct ieee80211_hw *hw, struct cfg80211_wowlan *wowlan) = NULL;
-	int (*add_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
 	void (*cancel_hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
 	void (*remove_interface)(struct ieee80211_hw *hw, struct ieee80211_vif *vif) = NULL;
 	int (*hw_scan)(struct ieee80211_hw *hw, struct ieee80211_vif *vif, struct ieee80211_scan_request *req) = NULL;
@@ -3904,6 +3975,11 @@ static bool bluetooth_backend_ready(struct module_controller *controller){
 	if(controller == NULL){
 		return false;
 	}
+	#ifdef _WIN64
+	if(controller->hci_dev == NULL){
+		return false;
+	}
+	#endif
 	ret = hci_wait_ready(10000);
 	return ret == 0;
 }
@@ -4287,6 +4363,17 @@ int drv_cmd_start(struct module_controller *director, char *argv[], int num_args
 		return ret;
 	}
 
+	#ifdef _WIN64
+	if(director->usb_dev != NULL){
+		ret = check_usb_presence();
+		if(ret == 0){
+			goto check_backend;
+		}
+		if(ret != -ENODEV){
+			return ret;
+		}
+	}
+	#endif
 	ret = director->init_cb();
 	if(ret < 0){
 		#ifdef ENABLE_DBG_PRINT
@@ -4296,6 +4383,11 @@ int drv_cmd_start(struct module_controller *director, char *argv[], int num_args
 	}
 	/* Multi-state USB devices can detach and reattach during initialization. */
 	ret = check_usb_presence();
+	#ifdef _WIN64
+	if(ret < 0 && ret != -ENODEV){
+		return ret;
+	}
+	#endif
 	if(ret < 0){
 		usleep(5000000);
 		ret = director->init_cb();
@@ -4306,6 +4398,9 @@ int drv_cmd_start(struct module_controller *director, char *argv[], int num_args
 			return ret;
 		}
 	}
+	#ifdef _WIN64
+check_backend:
+	#endif
 	if(!wireless_backend_ready(director)){
 		if(!bluetooth_backend_ready(director)){
 			#ifdef ENABLE_DBG_PRINT
@@ -4441,8 +4536,8 @@ int drv_cmd_get(struct module_controller *director, char *argv[], int num_args) 
 	if(strstr(get_req, "exec") != NULL || strstr(get_req, "elf") != NULL || strstr(get_req, "pe") != NULL){
 		#ifdef __linux__
 		elf_generator_handler();
-		#else
-		pe_generator_handler();
+		#elif defined(_WIN64)
+		return pe_generator_handler();
 		#endif
 	}
 
@@ -4539,13 +4634,21 @@ int handle_ieee80211_config(struct ieee80211_hw *ieee80211_hw, struct ieee80211_
 	}
 
 	if(director.kernel_major_version > 6 || (director.kernel_major_version == 6 && director.kernel_minor_version >= 17)){
+		#ifdef _WIN64
+		int (LINUX_ABI *config)(struct ieee80211_hw *hw, int radio_idx, u32 changed) = NULL;
+		#else
 		int (*config)(struct ieee80211_hw *hw, int radio_idx, u32 changed) = NULL;
+		#endif
 		config = ops->config;
 		if(config != NULL){
 			ret = config(ieee80211_hw, -1, IEEE80211_CONF_CHANGE_CHANNEL);
 		}
 	}else{
+		#ifdef _WIN64
+		int (LINUX_ABI *config)(struct ieee80211_hw *hw, u32 changed) = NULL;
+		#else
 		int (*config)(struct ieee80211_hw *hw, u32 changed) = NULL;
+		#endif
 		config = ops->config;
 		if(config != NULL){
 			ret = config(ieee80211_hw, IEEE80211_CONF_CHANGE_CHANNEL);
@@ -6384,578 +6487,268 @@ int elf_generator_handler(void){
 	close(elf_dump_fd);
 	return ret;
 }
-#else
-#define PE_DUMP_VERSION                 1
-#define PE_STANDALONE_MARKER            0x45585045U
+#elif defined(_WIN64)
+/* Keep the on-disk PE intact so Windows starts with fresh CRT and USB state. */
+static const u8 pe_bundle_magic[8] = {'E', 'X', 'S', 'U', 'L', 'P', 'E', '2'};
 
-static const u8 pe_dump_magic[8] = {'E', 'X', 'S', 'U', 'L', 'P', 'E', '1'};
-static const u8 pe_dump_footer_magic[8] = {'E', 'X', 'S', 'U', 'L', 'P', 'F', '1'};
-
-#pragma pack(push, 1)
-struct pe_dump_header {
-        u8 magic[8];
-        u32 version;
-        u32 region_count;
-        u64 region_table_offset;
+struct pe_bundle_footer {
+	u8 magic[8];
+	u64 executable_size;
+	u32 module_count;
+	u32 has_offsets;
 };
 
-struct pe_dump_region {
-        u64 address;
-        u64 size;
-        u64 file_offset;
-        u32 protection;
-        u32 reserved;
+struct pe_layout_offsets {
+	short size;
+	u16 fields[ARRAY_SIZE(runtime_generated_structs.structs[0].fields)];
 };
 
-struct pe_dump_footer {
-        u8 magic[8];
-        u32 version;
-        u32 region_count;
-        u64 header_offset;
-};
-#pragma pack(pop)
+static HANDLE pe_open_executable(void){
+	wchar_t path[MAX_PATH];
+	DWORD length = GetModuleFileNameW(NULL, path, ARRAY_SIZE(path));
 
-static u64 pe_align_value(u64 value, u64 alignment){
-        if(alignment == 0){
-                return value;
-        }
-        return (value + alignment - 1) & ~(alignment - 1);
-}
-
-static int pe_write_at(HANDLE file, u64 offset, const void *buffer, u64 length){
-	int ret = 0;
-        DWORD written = 0;
-        DWORD chunk = 0;
-        LARGE_INTEGER file_offset = {};
-        const u8 *cursor = buffer;
-
-        file_offset.QuadPart = offset;
-        if(!SetFilePointerEx(file, file_offset, NULL, FILE_BEGIN)){
-                ret = -EIO;
-		return ret;
-        }
-        while(length != 0){
-                chunk = length > 0x40000000ULL ? 0x40000000UL : (DWORD)length;
-                if(!WriteFile(file, cursor, chunk, &written, NULL) || written != chunk){
-                        ret = -EIO;
-			return ret;
-                }
-                cursor += written;
-                length -= written;
-        }
-        return ret;
+	if(length == 0 || length >= ARRAY_SIZE(path)){
+		return INVALID_HANDLE_VALUE;
+	}
+	return CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
 static int pe_read_at(HANDLE file, u64 offset, void *buffer, u64 length){
-	int ret = 0;
-	DWORD chunk = 0;
-	DWORD received = 0;
-	LARGE_INTEGER file_offset = {};
-	u8 *cursor = NULL;
+	LARGE_INTEGER position;
+	u8 *cursor = buffer;
 
-	cursor = buffer;
-	file_offset.QuadPart = offset;
-	ret = SetFilePointerEx(file, file_offset, NULL, FILE_BEGIN);
-	if(ret == 0){
-		ret = -EIO;
-		return ret;
+	position.QuadPart = offset;
+	if(!SetFilePointerEx(file, position, NULL, FILE_BEGIN)){
+		return -EIO;
 	}
 	while(length != 0){
-		chunk = length > 0x40000000ULL ? 0x40000000UL : (DWORD)length;
-		ret = ReadFile(file, cursor, chunk, &received, NULL);
-		if(ret == 0 || received != chunk){
-			ret = -EIO;
-			return ret;
+		DWORD chunk = length > 0x40000000ULL ? 0x40000000UL : (DWORD)length;
+		DWORD received = 0;
+		if(!ReadFile(file, cursor, chunk, &received, NULL) || received != chunk){
+			return -EIO;
 		}
-		cursor += received;
-		length -= received;
+		cursor += chunk;
+		length -= chunk;
+	}
+	return 0;
+}
+
+static int pe_write(HANDLE file, const void *buffer, u64 length){
+	const u8 *cursor = buffer;
+
+	while(length != 0){
+		DWORD chunk = length > 0x40000000ULL ? 0x40000000UL : (DWORD)length;
+		DWORD written = 0;
+		if(!WriteFile(file, cursor, chunk, &written, NULL) || written != chunk){
+			return -EIO;
+		}
+		cursor += chunk;
+		length -= chunk;
+	}
+	return 0;
+}
+
+/* Return 1 for an appended bundle, 0 for the original executable. */
+static int pe_read_footer(HANDLE file, struct pe_bundle_footer *footer, u64 *payload_end){
+	LARGE_INTEGER size;
+
+	if(!GetFileSizeEx(file, &size) || size.QuadPart < sizeof(*footer)){
+		return -EIO;
+	}
+	*payload_end = (u64)size.QuadPart - sizeof(*footer);
+	if(pe_read_at(file, *payload_end, footer, sizeof(*footer)) != 0){
+		return -EIO;
+	}
+	if(memcmp(footer->magic, pe_bundle_magic, sizeof(footer->magic)) != 0){
+		footer->executable_size = size.QuadPart;
+		return 0;
+	}
+	if(footer->executable_size == 0 || footer->executable_size >= *payload_end ||
+	   footer->module_count == 0 || footer->has_offsets > 1){
+		return -EINVAL;
+	}
+	return 1;
+}
+
+static int pe_transfer_offsets(HANDLE file, u64 offset, bool write_offsets){
+	for(size_t i = 0; i < ARRAY_SIZE(runtime_generated_structs.structs); i++){
+		struct runtime_struct_layout *layout = &runtime_generated_structs.structs[i];
+		struct pe_layout_offsets saved = {};
+		if(write_offsets){
+			saved.size = layout->struct_size;
+			for(size_t j = 0; j < layout->struct_field_num; j++){
+				saved.fields[j] = layout->fields[j].field_offset;
+			}
+			if(pe_write(file, &saved, sizeof(saved)) != 0){
+				return -EIO;
+			}
+		}else{
+			if(pe_read_at(file, offset, &saved, sizeof(saved)) != 0){
+				return -EIO;
+			}
+			layout->struct_size = saved.size;
+			for(size_t j = 0; j < layout->struct_field_num; j++){
+				layout->fields[j].field_offset = saved.fields[j];
+			}
+		}
+		offset += sizeof(saved);
+	}
+	return 0;
+}
+
+static int pe_load_module(struct pe_module_image *image){
+	struct load_info *info = NULL;
+	int ret = initialize_director(&director, &info);
+
+	if(ret != 0){
+		return ret;
+	}
+	collect_sizes(&director);
+	u8 *mapped_file = mmap(NULL, image->size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	if(mapped_file == MAP_FAILED){
+		return -ENOMEM;
+	}
+	memcpy(mapped_file, image->bytes, image->size);
+	director.total_memory_used += image->size;
+	ret = load_module_image(mapped_file, image->size, -1, info);
+	munmap(mapped_file, image->size);
+	if(ret == 0){
+		collect_sizes(&director);
+		pe_add_module(image);
 	}
 	return ret;
 }
 
-/* pe_region_page_protection: set the page permission level for the Windows version, used during the mapping of the kernel driver */
-static DWORD pe_region_page_protection(u32 protection){
-
-        if(protection & PROT_EXEC){
-                if(protection & PROT_WRITE){
-                        return PAGE_EXECUTE_READWRITE;
-                }
-                return (protection & PROT_READ) ? PAGE_EXECUTE_READ : PAGE_EXECUTE;
-        }
-        if(protection & PROT_WRITE){
-                return PAGE_READWRITE;
-        }
-        return (protection & PROT_READ) ? PAGE_READONLY : PAGE_NOACCESS;
-}
-
-/* pe_restore_dumped_regions: restore relocated module text and data before any persisted function pointer is used. */
-static int pe_restore_dumped_regions(void){
-        int ret = 0;
-        u32 restored_count = 0;
-        DWORD old_protection = 0;
-        char executable_path[MAX_PATH] = {};
-        HANDLE file = INVALID_HANDLE_VALUE;
-        LARGE_INTEGER file_size = {};
-        LPVOID mapped_region = NULL;
-        struct pe_dump_header header = {};
-        struct pe_dump_footer footer = {};
-        struct pe_dump_region *regions = NULL;
-
-        if(GetModuleFileNameA(NULL, executable_path, sizeof(executable_path)) == 0){
-                ret = -EIO;
-		return ret;
-        }
-        file = CreateFileA(executable_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if(file == INVALID_HANDLE_VALUE){
-                ret = -EIO;
-		return ret;
-        }
-        if(!GetFileSizeEx(file, &file_size) || file_size.QuadPart < sizeof(footer)){
-                ret = -EIO;
-                goto out;
-        }
-        ret = pe_read_at(file, (u64)file_size.QuadPart - sizeof(footer), &footer, sizeof(footer));
-        if(ret != 0 || memcmp(footer.magic, pe_dump_footer_magic, sizeof(footer.magic)) != 0 ||
-           footer.version != PE_DUMP_VERSION || footer.header_offset >= (u64)file_size.QuadPart){
-                printf("[!] invalid or missing Exsul PE dump footer!\n");
-                ret = -EINVAL;
-                goto out;
-        }
-        ret = pe_read_at(file, footer.header_offset, &header, sizeof(header));
-        if(ret != 0 || memcmp(header.magic, pe_dump_magic, sizeof(header.magic)) != 0 ||
-           header.version != PE_DUMP_VERSION || header.region_count != footer.region_count ||
-           header.region_table_offset > (u64)file_size.QuadPart){
-                printf("[!] invalid Exsul PE dump header!\n");
-                ret = -EINVAL;
-                goto out;
-        }
-        if(header.region_count == 0 || header.region_count > (SIZE_MAX / sizeof(*regions))){
-                ret = -EINVAL;
-                goto out;
-        }
-        regions = calloc(header.region_count, sizeof(*regions));
-        if(regions == NULL){
-                ret = -ENOMEM;
-                goto out;
-        }
-        ret = pe_read_at(file, header.region_table_offset, regions, (u64)header.region_count * sizeof(*regions));
-        if(ret != 0){
-                goto out;
-        }
-
-        director.module_allocation_list = NULL;
-        for(u32 i = 0; i < header.region_count; i++){
-                if(regions[i].address == 0 || regions[i].size == 0 ||
-                   regions[i].file_offset > (u64)file_size.QuadPart ||
-                   regions[i].size > (u64)file_size.QuadPart - regions[i].file_offset){
-                        ret = -EINVAL;
-                        goto restore_fail;
-                }
-                mapped_region = VirtualAlloc((LPVOID)(uintptr_t)regions[i].address, (int)regions[i].size,
-                                             MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-                if(mapped_region != (LPVOID)(uintptr_t)regions[i].address){
-                        if(mapped_region != NULL){
-                                VirtualFree(mapped_region, 0, MEM_RELEASE);
-                        }
-			#ifdef ENABLE_DBG_PRINT
-                        printf("[!] cannot restore PE region at %p (%llu bytes), error %lu\n",
-                               (void *)(uintptr_t)regions[i].address, (unsigned long long)regions[i].size,
-                               (unsigned long)GetLastError());
-			#endif
-                        ret = -ENOMEM;
-                        goto restore_fail;
-                }
-                restored_count++;
-                ret = pe_read_at(file, regions[i].file_offset, mapped_region, regions[i].size);
-                if(ret != 0){
-                        goto restore_fail;
-                }
-                if(!VirtualProtect(mapped_region, (int)regions[i].size, pe_region_page_protection(regions[i].protection), &old_protection)){
-                        ret = -EIO;
-                        goto restore_fail;
-                }
-                if(regions[i].protection & PROT_EXEC){
-                        FlushInstructionCache(GetCurrentProcess(), mapped_region, (int)regions[i].size);
-                }
-                director.module_allocation_list = new_allocation(ALLOCATION_TYPE_MMAP, mapped_region, regions[i].size, (u8)regions[i].protection, PT_LOAD, director.module_allocation_list);
-        }
-        goto out;
-
-	restore_fail:
-        for(u32 i = 0; i < restored_count; i++){
-                if(regions[i].address != 0){
-                        VirtualFree((LPVOID)(uintptr_t)regions[i].address, 0, MEM_RELEASE);
-                }
-        }
-        director.module_allocation_list = NULL;
-	out:
-        if(regions != NULL){
-                free(regions);
-        }
-        if(file != INVALID_HANDLE_VALUE){
-                CloseHandle(file);
-        }
-        return ret;
-}
-
-/* pe_entry_stub: entry point for the PE dumped driver */
-static int pe_entry_stub(void){
-        int ret = 0;
-        void *driver_init = NULL;
-
-	driver_init = director.driver_init_function;
-        ret = pe_restore_dumped_regions();
-        if(ret != 0){
-                return ret;
-        }
-        director.internal_cb_table = &sym_table;
-        director.envp = NULL;
-        director.info = NULL;
-        director.rfkill = NULL;
-        director.usb_dev = NULL;
-        director.usb_device_ptr = NULL;
-        director.usb_interface = NULL;
-        director.usb_device_id = NULL;
-        director.ieee80211_local = NULL;
-        director.rdev = NULL;
-        director.net_device = NULL;
-        director.ieee80211_ops = NULL;
-        director.active_scan_req = NULL;
-        director.connection_fsm = NULL;
-	director.connection_retired = NULL;
-	director.connection_runtime_initialized = false;
-	director.peer_runtime = NULL;
-	director.mesh_retired_peers = NULL;
-	director.peer_retired_interfaces = NULL;
-	director.peer_sync_initialized = false;
-	director.hci_state_initialized = false;
-	director.hci_raw_initialized = false;
-	ret = hci_runtime_init(&director);
-	if(ret < 0){
-		return ret;
+static int pe_load_bundle(void){
+	struct pe_bundle_footer footer;
+	u64 payload_end = 0;
+	HANDLE file = pe_open_executable();
+	if(file == INVALID_HANDLE_VALUE){
+		return -EIO;
 	}
-        director.libusb_event_thread = 0;
-	director.bound_usb_driver = NULL;
-	atomic_store(&director.finalizing, false);
-	director.runtime_initialized = false;
-	director.mac80211_started = false;
-	director.mac80211_interfaces = 0;
-	director.ap_ssid = NULL;
-	director.ap_ssid_len = 0;
-	director.ap_channel = 0;
-	director.ap_started = false;
-	director.cfg80211_wowlan = NULL;
-	director.firmware_ptr = NULL;
-        memset(director.kmem_array, 0, sizeof(director.kmem_array));
 
-        system_wq = NULL;
-        system_percpu_wq = NULL;
-        system_dfl_wq = NULL;
-        system_freezable_wq = NULL;
-	ret = peer_runtime_initialize();
-	if(ret != 0){
-		return ret;
+	int ret = pe_read_footer(file, &footer, &payload_end);
+	if(ret <= 0){
+		goto out;
 	}
-        ret = usb_runtime_init();
-        if(ret != 0){
-		peer_runtime_destroy();
-                return ret;
-        }
-        atomic_store(&director.libusb_thread_stop, false);
-        pthread_create(&director.libusb_event_thread, NULL, libusb_thread, NULL);
-
-        director.rfkill = calloc(1, sizeof(struct rfkill));
-        if(director.rfkill == NULL){
-                ret = -ENOMEM;
-		atomic_store(&director.libusb_thread_stop, true);
-		if(usb_libusb_context() != NULL){
-			libusb_interrupt_event_handler(usb_libusb_context());
+	u64 offset = footer.executable_size;
+	if(footer.has_offsets){
+		u64 size = sizeof(struct pe_layout_offsets) * ARRAY_SIZE(runtime_generated_structs.structs);
+		if(size > payload_end - offset){
+			ret = -EINVAL;
+			goto out;
 		}
-		if(director.libusb_event_thread != 0){
-			pthread_join(director.libusb_event_thread, NULL);
-			director.libusb_event_thread = 0;
+		ret = pe_transfer_offsets(file, offset, false);
+		if(ret != 0){
+			goto out;
 		}
-		usb_runtime_exit();
-		peer_runtime_destroy();
-		return ret;
-        }
-        workqueue_init(&director.system_wq, "system_wq");
-        system_wq = &director.system_wq;
-        workqueue_init(&director.system_percpu_wq, "system_percpu_wq");
-        system_percpu_wq = &director.system_percpu_wq;
-        workqueue_init(&director.system_dfl_wq, "system_dfl_wq");
-        system_dfl_wq = &director.system_dfl_wq;
-        workqueue_init(&director.system_freezable_wq, "system_freezable_wq");
-        system_freezable_wq = &director.system_freezable_wq;
-
-        pthread_mutex_init(&director.urb_anchor_mutex, NULL);
-        pthread_mutex_init(&director.usb_io_lock, NULL);
-        pthread_cond_init(&director.usb_io_idle, NULL);
-        director.usb_io_depth = 0;
-        pthread_mutex_init(&director.skb_queue_lock, NULL);
-        pthread_mutex_init(&director.scan_cache_lock, NULL);
-	connection_runtime_init();
-        pthread_mutex_init(&director.wiphy_work_queue_mutex, NULL);
-        atomic_store(&director.scan_generation, 0);
-        atomic_store(&director.scan_result_epoch, 0);
-	atomic_store(&director.scan_complete_deadline, 0);
-	atomic_store(&director.scan_watchdog_deadline, 0);
-	atomic_store(&director.scan_print_deadline, 0);
-        atomic_store(&director.scan_in_progress, false);
-	atomic_store(&director.wifi_scan_thread_started, false);
-	atomic_store(&director.wifi_scan_thread_stop, false);
-	director.wifi_scan_thread = 0;
-	atomic_store(&director.rx_dump_enabled, false);
-	atomic_store(&director.rx_dump_sequence, 0);
-        pthread_mutex_init(&director.timer_lock, NULL);
-        pthread_cond_init(&director.timer_cond, NULL);
-        director.timer_once = PTHREAD_ONCE_INIT;
-	director.timer_thread = 0;
-	director.timer_head.first = NULL;
-	director.timer_executing = NULL;
-	director.timer_stopping = false;
-	director.runtime_initialized = true;
-
-	#ifdef TCC_SCRIPTING
-        director.tcc_ctx = NULL;
-        memset(director.runtime_tcc_ctx, 0, sizeof(director.runtime_tcc_ctx));
-        director.runtime_tcc_ctx_count = 0;
-        drv_integrate_scripting();
-	#endif
-	/* invoke now the 'ops start' callback, this will initialize the driver and call the registered mac80211/cfg80211 callbacks */
-	ret = drv_cmd_start(&director, NULL, 0);
-	if(ret < 0){
-		goto end;
+		director.offset_init_by_conf = true;
+		offset += size;
 	}
 
-	end:
-	peer_runtime_destroy();
-	if(director.rfkill != NULL){
-		free(director.rfkill);
+	for(u32 i = 0; i < footer.module_count; i++){
+		u32 size;
+		ret = -EINVAL;
+		if(payload_end - offset < sizeof(size) || pe_read_at(file, offset, &size, sizeof(size)) != 0){
+			goto out;
+		}
+		offset += sizeof(size);
+		if(size < sizeof(Elf(Ehdr)) || size > payload_end - offset){
+			goto out;
+		}
+		struct pe_module_image *image = malloc(sizeof(*image) + size);
+		if(image == NULL){
+			ret = -ENOMEM;
+			goto out;
+		}
+		image->size = size;
+		ret = pe_read_at(file, offset, image->bytes, size);
+		if(ret == 0){
+			ret = pe_load_module(image);
+		}
+		if(ret != 0){
+			free(image);
+			goto out;
+		}
+		offset += size;
 	}
 
-	destroy_workqueue(&director.system_wq);
-	system_wq = NULL;
-	destroy_workqueue(&director.system_percpu_wq);
-	system_percpu_wq = NULL;
-	destroy_workqueue(&director.system_dfl_wq);
-	system_dfl_wq = NULL;
-	destroy_workqueue(&director.system_freezable_wq);
-	system_freezable_wq = NULL;
-	exit(ret);
+	ret = offset == payload_end ? 1 : -EINVAL;
+out:
+	CloseHandle(file);
+	return ret;
 }
 
-/* pe_generator_handler: generate the PE dump, invoked by the command 'get pe' */
 int pe_generator_handler(void){
-        int ret = 0;
-        u32 region_count = 0;
-        u32 section_count = 0;
-        u64 raw_cursor = 0;
-        u64 dump_size = 0;
-        u64 raw_section_size = 0;
-        u64 overlay_offset = 0;
-        u64 data_cursor = 0;
-        u64 final_size = 0;
-        u64 size_of_code = 0;
-        u64 size_of_initialized_data = 0;
-        u8 *base_addr = NULL;
-        u8 *headers   = NULL;
-	struct allocation_list *head = NULL;
-        IMAGE_DOS_HEADER *dos_header = NULL;
-        IMAGE_NT_HEADERS64 *nt_header = NULL;
-	IMAGE_SECTION_HEADER *sections = NULL;
-        IMAGE_NT_HEADERS64 *dump_nt_header = NULL;
-        IMAGE_SECTION_HEADER *dump_sections = NULL;
-       	LARGE_INTEGER end_position = {};
-        struct pe_dump_header dump_header = {};
-        struct pe_dump_footer dump_footer = {};
-        struct pe_dump_region *regions = NULL;
+	struct pe_bundle_footer old_footer;
+	struct pe_bundle_footer footer = {};
+	u64 payload_end = 0;
+	HANDLE source = INVALID_HANDLE_VALUE;
+	HANDLE output = INVALID_HANDLE_VALUE;
+	wchar_t temp_path[MAX_PATH] = {};
+	u8 buffer[8192];
+	int ret = -EIO;
 
-	HANDLE dump_file = INVALID_HANDLE_VALUE;
-        if(director.module_allocation_list == NULL || director.loaded_lkm_num == 0){
-                printf("[!] no modules loaded!\n");
-                ret = -EINVAL;
-		return ret;
-        }
+	if(pe_modules == NULL){
+		printf("[!] no modules loaded!\n");
+		return -EINVAL;
+	}
+	source = pe_open_executable();
+	if(source == INVALID_HANDLE_VALUE || pe_read_footer(source, &old_footer, &payload_end) < 0 ||
+	   !GetTempFileNameW(L".", L"exp", 0, temp_path)){
+		goto out;
+	}
+	output = CreateFileW(temp_path, GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if(output == INVALID_HANDLE_VALUE){
+		goto out;
+	}
 
-        base_addr = (BYTE *)GetModuleHandleW(NULL);
-        if(base_addr == NULL){
-                ret = -EINVAL;
-		return ret;
-        }
-        dos_header = (IMAGE_DOS_HEADER *)base_addr;
-        if(dos_header->e_magic != IMAGE_DOS_SIGNATURE){
-		#ifdef ENABLE_DBG_PRINT
-                printf("[!] current executable has no valid DOS header!\n");
-		#endif
-                ret = -EINVAL;
-		return ret;
-        }
-        nt_header = (IMAGE_NT_HEADERS64 *)(base_addr + dos_header->e_lfanew);
-        if(nt_header->Signature != IMAGE_NT_SIGNATURE || nt_header->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC){
-		#ifdef ENABLE_DBG_PRINT
-                printf("[!] current executable has no valid PE32+ header!\n");
-		#endif
-                ret = -EINVAL;
-		return ret;
-        }
-        for(head = director.module_allocation_list; head != NULL; head = head->alloc_next){
-                if(head->alloc_ptr != NULL && head->alloc_len > 0){
-                        region_count++;
-                }
-        }
-        if(region_count == 0){
-                ret = -EINVAL;
-		return ret;
-        }
+	memcpy(footer.magic, pe_bundle_magic, sizeof(footer.magic));
+	footer.executable_size = old_footer.executable_size;
+	footer.has_offsets = director.offset_init_by_conf;
+	for(u64 offset = 0; offset < footer.executable_size; ){
+		u64 remaining = footer.executable_size - offset;
+		DWORD chunk = remaining < sizeof(buffer) ? (DWORD)remaining : sizeof(buffer);
+		if(pe_read_at(source, offset, buffer, chunk) != 0 || pe_write(output, buffer, chunk) != 0){
+			goto out;
+		}
+		offset += chunk;
+	}
+	if(footer.has_offsets && pe_transfer_offsets(output, footer.executable_size, true) != 0){
+		goto out;
+	}
+	for(struct pe_module_image *image = pe_modules; image != NULL; image = image->next){
+		if(pe_write(output, &image->size, sizeof(image->size)) != 0 ||
+		   pe_write(output, image->bytes, image->size) != 0){
+			goto out;
+		}
+		footer.module_count++;
+	}
+	if(pe_write(output, &footer, sizeof(footer)) != 0){
+		goto out;
+	}
+	CloseHandle(output);
+	output = INVALID_HANDLE_VALUE;
+	if(!MoveFileExW(temp_path, L"dumped_driver.exe", MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)){
+		goto out;
+	}
+	ret = 0;
+	printf("[*] wrote dumped_driver.exe with %u modules\n", footer.module_count);
 
-        section_count = nt_header->FileHeader.NumberOfSections;
-        headers = calloc(1, nt_header->OptionalHeader.SizeOfHeaders);
-        regions = calloc(region_count, sizeof(*regions));
-        if(headers == NULL || regions == NULL){
-                ret = -ENOMEM;
-                goto out;
-        }
-        memcpy(headers, base_addr, nt_header->OptionalHeader.SizeOfHeaders);
-        dump_nt_header = (IMAGE_NT_HEADERS64 *)(headers + dos_header->e_lfanew);
-        sections = IMAGE_FIRST_SECTION(nt_header);
-        dump_sections = IMAGE_FIRST_SECTION(dump_nt_header);
-        raw_cursor = pe_align_value(dump_nt_header->OptionalHeader.SizeOfHeaders, dump_nt_header->OptionalHeader.FileAlignment);
-
-        for(u32 i = 0; i < section_count; i++){
-                dump_size = sections[i].Misc.VirtualSize;
-                if(dump_size < sections[i].SizeOfRawData){
-                        dump_size = sections[i].SizeOfRawData;
-                }
-                if((u64)sections[i].VirtualAddress + dump_size > nt_header->OptionalHeader.SizeOfImage){
-                        dump_size = nt_header->OptionalHeader.SizeOfImage - sections[i].VirtualAddress;
-                }
-                if(dump_size == 0){
-                        dump_sections[i].PointerToRawData = 0;
-                        dump_sections[i].SizeOfRawData = 0;
-                        continue;
-                }
-                raw_section_size = pe_align_value(dump_size, dump_nt_header->OptionalHeader.FileAlignment);
-                if(raw_cursor > UINT32_MAX || raw_section_size > UINT32_MAX - raw_cursor){
-			#ifdef ENABLE_DBG_PRINT
-                        printf("[!] rebuilt PE image exceeds the 32-bit raw file offset limit!\n");
-			#endif
-                        ret = -EFBIG;
-                        goto out;
-                }
-                dump_sections[i].PointerToRawData = (DWORD)raw_cursor;
-                dump_sections[i].SizeOfRawData = (DWORD)raw_section_size;
-                raw_cursor += raw_section_size;
-                if(dump_sections[i].Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA){
-                        dump_sections[i].Characteristics &= ~IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-                        dump_sections[i].Characteristics |= IMAGE_SCN_CNT_INITIALIZED_DATA;
-                }
-                if(dump_sections[i].Characteristics & IMAGE_SCN_CNT_CODE){
-                        size_of_code += dump_sections[i].SizeOfRawData;
-                }else{
-                        size_of_initialized_data += dump_sections[i].SizeOfRawData;
-                }
-        }
-
-        dump_nt_header->OptionalHeader.ImageBase = (ULONGLONG)(uintptr_t)base_addr;
-        dump_nt_header->OptionalHeader.SizeOfCode = (DWORD)size_of_code;
-        dump_nt_header->OptionalHeader.SizeOfInitializedData = (DWORD)size_of_initialized_data;
-        dump_nt_header->OptionalHeader.SizeOfUninitializedData = 0;
-        dump_nt_header->OptionalHeader.CheckSum = 0;
-        dump_nt_header->OptionalHeader.DllCharacteristics &= ~(IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA);
-        dump_nt_header->FileHeader.Characteristics |= IMAGE_FILE_RELOCS_STRIPPED;
-        memset(&dump_nt_header->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC], 0, sizeof(IMAGE_DATA_DIRECTORY));
-        memset(&dump_nt_header->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT], 0, sizeof(IMAGE_DATA_DIRECTORY));
-        memset(&dump_nt_header->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY], 0, sizeof(IMAGE_DATA_DIRECTORY));
-        memset(&dump_nt_header->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DEBUG], 0, sizeof(IMAGE_DATA_DIRECTORY));
-
-        fast_get_symbol("_driver_init", &director.driver_init_function);
-	director.pe_standalone_mode = PE_STANDALONE_MARKER;
-        dump_file = CreateFileA("dumped_driver.exe", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if(dump_file == INVALID_HANDLE_VALUE){
-                ret = -EIO;
-                goto out;
-        }
-        ret = pe_write_at(dump_file, 0, headers, dump_nt_header->OptionalHeader.SizeOfHeaders);
-        if(ret != 0){
-                goto out;
-        }
-        for(u32 i = 0; i < section_count; i++){
-                dump_size = sections[i].Misc.VirtualSize;
-                if(dump_size < sections[i].SizeOfRawData){
-                        dump_size = sections[i].SizeOfRawData;
-                }
-                if((u64)sections[i].VirtualAddress + dump_size > nt_header->OptionalHeader.SizeOfImage){
-                        dump_size = nt_header->OptionalHeader.SizeOfImage - sections[i].VirtualAddress;
-                }
-                if(dump_size != 0){
-                        ret = pe_write_at(dump_file, dump_sections[i].PointerToRawData, base_addr + sections[i].VirtualAddress, dump_size);
-                        if(ret != 0){
-                                goto out;
-                        }
-                }
-        }
-
-        overlay_offset = raw_cursor;
-        memcpy(dump_header.magic, pe_dump_magic, sizeof(dump_header.magic));
-        dump_header.version = PE_DUMP_VERSION;
-        dump_header.region_count = region_count;
-        dump_header.region_table_offset = overlay_offset + sizeof(dump_header);
-        data_cursor = pe_align_value(dump_header.region_table_offset + ((u64)region_count * sizeof(*regions)), 16);
-        head = director.module_allocation_list;
-        for(u32 i = 0; i < region_count; i++){
-                while(head != NULL && (head->alloc_ptr == NULL || head->alloc_len <= 0)){
-                        head = head->alloc_next;
-                }
-                if(head == NULL){
-                        ret = -EINVAL;
-                        goto out;
-                }
-                regions[i].address = (u64)(uintptr_t)head->alloc_ptr;
-                regions[i].size = (u64)head->alloc_len;
-                regions[i].file_offset = data_cursor;
-                regions[i].protection = head->alloc_flags;
-                data_cursor = pe_align_value(data_cursor + regions[i].size, 16);
-                head = head->alloc_next;
-        }
-        memcpy(dump_footer.magic, pe_dump_footer_magic, sizeof(dump_footer.magic));
-        dump_footer.version = PE_DUMP_VERSION;
-        dump_footer.region_count = region_count;
-        dump_footer.header_offset = overlay_offset;
-
-        ret = pe_write_at(dump_file, overlay_offset, &dump_header, sizeof(dump_header));
-        if(ret == 0){
-                ret = pe_write_at(dump_file, dump_header.region_table_offset, regions, (u64)region_count * sizeof(*regions));
-        }
-        for(u32 i = 0; ret == 0 && i < region_count; i++){
-                ret = pe_write_at(dump_file, regions[i].file_offset, (void *)(uintptr_t)regions[i].address, regions[i].size);
-        }
-        if(ret != 0){
-                goto out;
-        }
-        final_size = data_cursor + sizeof(dump_footer);
-        ret = pe_write_at(dump_file, data_cursor, &dump_footer, sizeof(dump_footer));
-        if(ret != 0){
-                goto out;
-        }
-        end_position.QuadPart = final_size;
-        if(!SetFilePointerEx(dump_file, end_position, NULL, FILE_BEGIN) || !SetEndOfFile(dump_file)){
-                ret = -EIO;
-                goto out;
-        }
-
-	out:
-	director.pe_standalone_mode = 0;
-        if(dump_file != INVALID_HANDLE_VALUE){
-                CloseHandle(dump_file);
-        }
-        if(headers != NULL){
-                free(headers);
-        }
-        if(regions != NULL){
-                free(regions);
-        }
-        return ret;
+out:
+	if(output != INVALID_HANDLE_VALUE){
+		CloseHandle(output);
+	}
+	if(source != INVALID_HANDLE_VALUE){
+		CloseHandle(source);
+	}
+	if(ret != 0){
+		if(temp_path[0] != L'\0'){
+			DeleteFileW(temp_path);
+		}
+		printf("[!] failed to write dumped_driver.exe\n");
+	}
+	return ret;
 }
 #endif
 
@@ -7358,16 +7151,6 @@ int main(int argc, char *argv[], char *envp[]) {
 	signal(SIGABRT, crash_handler);
 	signal(SIGILL,  crash_handler);
 
-	#ifdef _WIN64
-	if(director.pe_standalone_mode == PE_STANDALONE_MARKER){
-		ret = pe_entry_stub();
-		if(ret != 0){
-			return ret;
-		}
-		goto command_loop;
-	}
-	#endif
-
 	director.internal_cb_table = &sym_table;
 	director.envp = envp;
 	ret = usb_runtime_init();
@@ -7377,6 +7160,26 @@ int main(int argc, char *argv[], char *envp[]) {
 
 	atomic_store(&director.libusb_thread_stop, false);
 	pthread_create(&director.libusb_event_thread, NULL, libusb_thread, NULL);
+
+	#ifdef _WIN64
+	ret = pe_load_bundle();
+	if(ret < 0){
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] failed to load bundled modules: %d\n", ret);
+		#endif
+		finalize_director();
+		return ret;
+	}
+	if(ret > 0){
+		ret = drv_cmd_start(&director, NULL, 0);
+		if(ret < 0){
+			#ifdef ENABLE_DBG_PRINT
+			printf("[!] bundled driver startup failed: %d\n", ret);
+			#endif
+		}
+		goto command_loop;
+	}
+	#endif
 
 	if(argc < 2){
 		printf("%s <module_name> ... <function_name>!\n", argv[0]);
@@ -7482,7 +7285,6 @@ int main(int argc, char *argv[], char *envp[]) {
 			}
 		}
 	}
-
 	finalize_director();
 	return ret;
 }
