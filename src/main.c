@@ -3088,6 +3088,14 @@ int workqueue_init(struct workqueue_struct *wq, const char *name) {
 int initialize_director(struct module_controller *director, struct load_info **info) {
 	int ret = 0;
 
+	/* fix for Linux kernel versions < 6.8.0 */
+	#ifdef __linux__
+	setup_percpu();
+	if(percpu_area == NULL){
+		ret = -ENOMEM;
+		return ret;
+	}
+	#endif
 	#ifndef _WIN64
 	/* get the page size of the current host, not valid under Windows */
 	director->page_size = sysconf(_SC_PAGESIZE);

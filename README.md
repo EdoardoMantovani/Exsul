@@ -72,6 +72,7 @@ they can be easily added/changed by modifying the C files under `/stubs/function
 - libdwarf (soon will be replaced)
 - TinyCC development headers/library
 - libunwind-dev
+- libSSL (used for cryptographic code, will be removed)
 
 ## Build
 

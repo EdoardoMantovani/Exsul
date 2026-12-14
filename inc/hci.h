@@ -3555,7 +3555,7 @@ static void hci_cmd_sync_init(struct hci_dev *hci_dev){
 }
 
 static int hci_scan_mode(struct hci_dev *hci_dev){
-	int ret = 1;
+	int ret = true;
 	u8 *commands = NULL;
 	struct sk_buff *skb = NULL;
 
@@ -3575,7 +3575,9 @@ static int hci_scan_mode(struct hci_dev *hci_dev){
 			ret = -EOPNOTSUPP;
 		}
 	}
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3664,7 +3666,9 @@ static int __hci_scan_start(struct hci_dev *hci_dev, bool active){
 		ret = PTR_ERR(skb);
 		return ret;
 	}
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3719,11 +3723,11 @@ static int __hci_read_name(struct hci_dev *hci_dev){
 		ret = -EIO;
 		goto out;
 	}
-
 	printf("[*] bluetooth name: %.*s\n", 248, skb->data + 1);
-
 	out:
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3746,7 +3750,9 @@ static int __hci_read_bdaddr(struct hci_dev *hci_dev){
 	printf("[*] bluetooth address: %02x:%02x:%02x:%02x:%02x:%02x\n", addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
 
 	out:
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3763,8 +3769,9 @@ static int __hci_reset(struct hci_dev *hci_dev){
 	if(skb->len < 1 || skb->data[0] != 0){
 		ret = -EIO;
 	}
-
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3787,7 +3794,9 @@ static int __hci_read_rssi(struct hci_dev *hci_dev, u16 handle){
 	printf("[*] rssi=%d for handle %x\n", (s8)skb->data[3], get_unaligned_le16(skb->data + 1));
 
 	out:
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3807,8 +3816,9 @@ static int __hci_disconnect(struct hci_dev *hci_dev, u16 handle){
 		ret = PTR_ERR(skb);
 		return ret;
 	}
-
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3856,8 +3866,9 @@ static int __hci_advertise(struct hci_dev *hci_dev, const char *name){
 	if(skb->len < 1 || skb->data[0] != 0){
 		ret = -EIO;
 	}
-
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
 
@@ -3874,6 +3885,8 @@ static int __hci_advertise_stop(struct hci_dev *hci_dev){
 	if(skb->len < 1 || skb->data[0] != 0){
 		ret = -EIO;
 	}
-	kfree_skb(skb);
+	if(skb != NULL){
+		kfree_skb(skb);
+	}
 	return ret;
 }
