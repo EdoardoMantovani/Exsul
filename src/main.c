@@ -5296,8 +5296,11 @@ int drv_cmd_list(struct module_controller *__director, char *argv[], int num_arg
 	if(id_table == NULL){
 		table_size = fast_get_symbol_from_parts(USB_TABLE_SYM_NAME, "__usb__", &table);
 		if(table == NULL || table_size == 0){
-			ret = -ENOENT;
-			return ret;
+			table_size = fast_get_symbol_from_parts("__mod_usb__", "_device_table", &table);
+			if(table == NULL || table_size == 0){
+				ret = -ENOENT;
+				return ret;
+			}
 		}
 		id_table = table;
 		__director->usb_table_ptr = table;
@@ -5884,6 +5887,13 @@ int elf_entry_stub(int argc, char *argv[]){
 	int ret = 0;
 	unsigned char *driver_init_name = NULL;
 
+	#ifdef __linux__
+	setup_percpu();
+	if(percpu_area == NULL){
+		ret = -ENOMEM;
+		goto end;
+	}
+	#endif
 	/* this part of code is similar to 'main' and 'initialize_director', we must re-allocate/re-initialize every object */
 	director.elf_shutdown_requested = 0;
 	ret = elf_install_sigint_handler();
