@@ -52,6 +52,11 @@ void *skb_get_data(struct sk_buff *skb){
 	return skb->data;
 }
 
+/* get_hci_dev: used for returning the registered 'hci_dev' for bluetooth devices */
+void *get_hci_dev(void){
+	return director.hci_dev;
+}
+
 /* wifi_scan_stop: stop periodic scans and let the active hardware scan finish */
 int wifi_scan_stop(void){
 	int ret = 0;

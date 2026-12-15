@@ -2,7 +2,7 @@
 
 # Made by Edoardo Mantovani, 2026
 # Exsul build script
-# version 2.8 (6 December 2026 - Windows support edition!!)
+# version 2.8.1 (15 December 2026)
 
 use strict;
 use warnings;

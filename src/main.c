@@ -3580,6 +3580,28 @@ int fast_get_name_in_range(void *sym_addr, unsigned char **sym_name){
 	return ret;
 }
 
+/* rewrite_function_name: live memory patching used only on the standalone ELF,
+ * my main idea behind this is to makepossible to unlock new "protocol" and their handling code
+ * into the userspace kernel driver */
+int rewrite_function_name(const char *name, void *new_function){
+	int ret = 0;
+	void *original_function = NULL;
+
+	if(name == NULL || new_function == NULL){
+		ret = -EINVAL;
+		return ret;
+	}
+
+	fast_get_symbol((unsigned char *)name, &original_function);
+	if(original_function == NULL){
+		ret = -ENOENT;
+		return ret;
+	}
+	/* invoke the arch-specific function for overwriting the 'original_function' content */
+	ret = rewrite_function(original_function, new_function);
+	return ret;
+}
+
 /* fast_run_cfg80211_cb: used in the standalone ELF dump, permits to invoke cfg80211 (and callbacks from 'net_device_ops') callbacks in a simpler way */
 int fast_run_cfg80211_cb(enum fast_run_ops current_ops) {
 	int ret = 0;
@@ -6615,9 +6637,10 @@ static int pe_transfer_offsets(HANDLE file, u64 offset, bool write_offsets){
 }
 
 static int pe_load_module(struct pe_module_image *image){
+	int ret = 0;
 	struct load_info *info = NULL;
-	int ret = initialize_director(&director, &info);
 
+	ret = initialize_director(&director, &info);
 	if(ret != 0){
 		return ret;
 	}
@@ -6638,14 +6661,15 @@ static int pe_load_module(struct pe_module_image *image){
 }
 
 static int pe_load_bundle(void){
-	struct pe_bundle_footer footer;
+	int ret = 0;
+	struct pe_bundle_footer footer = {};
 	u64 payload_end = 0;
 	HANDLE file = pe_open_executable();
 	if(file == INVALID_HANDLE_VALUE){
 		return -EIO;
 	}
 
-	int ret = pe_read_footer(file, &footer, &payload_end);
+	ret = pe_read_footer(file, &footer, &payload_end);
 	if(ret <= 0){
 		goto out;
 	}
@@ -6698,14 +6722,14 @@ out:
 }
 
 int pe_generator_handler(void){
-	struct pe_bundle_footer old_footer;
+	int ret = -EIO;
+	struct pe_bundle_footer old_footer = {};
 	struct pe_bundle_footer footer = {};
 	u64 payload_end = 0;
 	HANDLE source = INVALID_HANDLE_VALUE;
 	HANDLE output = INVALID_HANDLE_VALUE;
 	wchar_t temp_path[MAX_PATH] = {};
-	u8 buffer[8192];
-	int ret = -EIO;
+	u8 buffer[8192] = {};
 
 	if(pe_modules == NULL){
 		printf("[!] no modules loaded!\n");

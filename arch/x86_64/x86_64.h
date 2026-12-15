@@ -2786,4 +2786,49 @@ void unwind_backtrace(void){
 	/* not implemented for now */
 }
 #endif /* ENABLE_UNWIND_DEBUGGING */
+
+/* even if this header must be rewritten, add the latest API for rewriting the functions at
+ * runtime with the libtcc, notice that this function is heavily dependent on assembly */
+static int rewrite_function(void *original_function, void *new_function){
+	int ret = 0;
+	long page_size = 0;
+	uintptr_t page = 0;
+	/* the idea is to just write the jump code for jumping to "new_function" */
+	unsigned char patch[12] = {
+		0x48, 0xb8,	/* movabs $addr, %rax */
+		0, 0, 0, 0, 0, 0, 0, 0,
+		0xff, 0xe0	/* jmp *%rax */
+	};
+
+	if(original_function == NULL || new_function == NULL){
+		ret = -EINVAL;
+		return ret;
+	}
+
+	memcpy(patch + 2, &new_function, sizeof(new_function));
+	page_size = director.page_size; /* sysconf(_SC_PAGESIZE) */
+	if(page_size <= 0){
+		ret = -EINVAL;
+		return ret;
+	}
+
+	/* align the code to copy/mprotect */
+	page = (uintptr_t)original_function & ~((uintptr_t)page_size - 1);
+	ret = mprotect((void *)page, page_size,  PROT_READ | PROT_WRITE | PROT_EXEC);
+	if(ret < 0){
+		ret = -errno;
+		return ret;
+	}
+
+	memcpy(original_function, patch, sizeof(patch));
+	/* force cache reload */
+	__builtin___clear_cache(original_function, (char *)original_function + sizeof(patch));
+
+	ret = mprotect((void *)page, page_size, PROT_READ | PROT_EXEC);
+	if(ret < 0){
+		ret = -errno;
+	}
+	return ret;
+}
+
 #endif /* __x86_64__ */
