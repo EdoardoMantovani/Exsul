@@ -2335,7 +2335,7 @@ void halbb_la_bb_set_dma_type(void *rtwdev, struct bb_la_mode_info *la_mode_info
 	struct la_dma_info *dma = NULL;
 	struct bb_la_cr_info *cr = NULL;
 
-	dma = &la_mode_info->la_dma_i
+	dma = &la_mode_info->la_dma_i;
 	cr = &la_mode_info->bb_la_cr_i;
 	halbb_set_reg_cmn(rtwdev, cr->la_en, cr->la_en_m, la_en, bb_phy_idx);
 	halbb_set_reg_cmn(rtwdev, cr->dma_dbgport_base_n, cr->dma_dbgport_base_n_m, dma->dma_dbgport_base_n, bb_phy_idx);
@@ -2820,7 +2820,7 @@ void rtw89_la_shared_buf_read(void *rtwdev, u32 start_addr, u8 *buf, u32 len){
 		u32 read_len = len - copied;
 		u32 page_copied = 0;
 
-		if (read_len > page_left{
+		if (read_len > page_left){
 			read_len = page_left;
 		}
 		rtw89_usb_ops_write32(rtwdev, R_AX_FILTER_MODEL_ADDR, base_addr + page * MAC_MEM_DUMP_PAGE_SIZE_AX);
@@ -2918,7 +2918,7 @@ static u32 rtw89_la_swap32(u32 val){
 }
 
 static enum rtw89_la_output_mode rtw89_la_get_output_mode(void){
-	/* for now disable the custom mode select, in the future, I think I will investigate 'RTW89_LA_OUTPUT_BOTH' */
+	/* Keep each raw word beside its decoded lanes for I/Q validation. */
 	#if 0
 	const char *mode = getenv("RTW89_LA_OUTPUT");
 
@@ -2929,7 +2929,7 @@ static enum rtw89_la_output_mode rtw89_la_get_output_mode(void){
 		return RTW89_LA_OUTPUT_BOTH;
 	}
 	#endif
-	return RTW89_LA_OUTPUT_ADC;
+	return RTW89_LA_OUTPUT_BOTH;
 }
 
 static s16 rtw89_la_sign_extend_12(u16 value){
@@ -2968,6 +2968,8 @@ static void rtw89_la_print_adc_dma01(struct bb_la_mode_info *la_mode_info, u32 s
 	buf = &la_mode_info->la_string_i;
 	dma = &la_mode_info->la_dma_i;
 
+	/* fix: don't print those strings... are just background noise */
+	#if 0
 	printf("[LA ADC Dump] format=DMA01_NRML_2s_12b samples=%u rate=%u MHz\n",
 	       samples, la_mode_info->la_smp_rate_log);
 	printf("[*] source A=ADC/path%u source B=ADC/path%u; values are signed 12-bit ADC codes\n",
@@ -2978,6 +2980,7 @@ static void rtw89_la_print_adc_dma01(struct bb_la_mode_info *la_mode_info, u32 s
 	}else{
 		printf("sample,adc_a0,adc_a1,adc_b0,adc_b1,dbg_59_48,h63,h62,h61,h60\n");
 	}
+	#endif
 	for (u32 i = 0; i < samples; i++) {
 		u64 word = rtw89_la_get_word(buf, i);
 		s16 adc_a0 = rtw89_la_sign_extend_12(word);
@@ -2986,13 +2989,13 @@ static void rtw89_la_print_adc_dma01(struct bb_la_mode_info *la_mode_info, u32 s
 		s16 adc_b1 = rtw89_la_sign_extend_12(word >> 36);
 		u16 dbg = (word >> 48) & 0x0fff;
 		/* dump the sample number, adc data and then the debug header */
-		printf("%u,%d,%d,%d,%d,0x%03x,%u,%u,%u,%u",
+		printf("dump number %u : a0: %d, a1: %d, b0: %d, b1: %d,0x%03x,%u,%u,%u,%u",
 		       i, adc_a0, adc_a1, adc_b0, adc_b1, dbg,
 		       (unsigned int)((word >> 63) & 1),
 		       (unsigned int)((word >> 62) & 1),
 		       (unsigned int)((word >> 61) & 1),
 		       (unsigned int)((word >> 60) & 1));
-		if (include_ra == true){
+		if (include_raw == true){
 			printf(",%016llx", (unsigned long long)word);
 		}
 		printf("\n");
@@ -3122,7 +3125,7 @@ void halbb_la_main(void *rtwdev, struct bb_la_mode_info *la_mode_info){
 	mac_trig_fail = rtw_hal_mac_lamode_trig(rtwdev, 1);
 	rtw89_la_dump_mac_regs(rtwdev, "after-trigger");
 
-	if (mac_trig_fail == true) {
+	if (!mac_trig_fail) {
 		arm_status = mac_get_lamode_st(rtwdev);
 		scan_ret = 0;
 
@@ -3203,7 +3206,9 @@ void halbb_la_main(void *rtwdev, struct bb_la_mode_info *la_mode_info){
 
 	halbb_la_stop(la_mode_info);
 
+	#if 0
 	printf("[LA mode] la_count = ((%d))\n", la_mode_info->la_count);
+	#endif
 	if (la_mode_info->la_count <= 1){
 		printf("LA Dump finished ---------->\n\n\n");
 		halbb_release_bb_dbg_port(rtwdev);
@@ -3218,7 +3223,7 @@ void halbb_la_main(void *rtwdev, struct bb_la_mode_info *la_mode_info){
 
 bool halbb_la_drv_buf_allocate(struct bb_la_mode_info *la_mode_info){
 	bool ret = true;
-	u32 new_octet = NULL;
+	u32 *new_octet = NULL;
 	struct la_string_info *buf = NULL;
 
 	buf = &la_mode_info->la_string_i;
@@ -3385,11 +3390,11 @@ int main(void){
 	la_mode_info.la_trigger_edge = LA_P_EDGE;
 	halbb_la_bb_set_smp_rate(&la_mode_info, true, LA_SMP_CLK_1_25);
 
-	/* bb lamode dma 2 3 3 3 3 */
-	dma->dma_a_src_sel = LA_SRC_ADC;
-	dma->dma_b_src_sel = LA_SRC_ADC;
-	dma->dma_c_src_sel = LA_SRC_ADC;
-	dma->dma_d_src_sel = LA_SRC_ADC;
+	/* Capture DFIR lanes; retain raw words to validate I/Q ordering. */
+	dma->dma_a_src_sel = LA_SRC_DFIR;
+	dma->dma_b_src_sel = LA_SRC_DFIR;
+	dma->dma_c_src_sel = LA_SRC_DFIR;
+	dma->dma_d_src_sel = LA_SRC_DFIR;
 
 	/* bb lamode dma 5 1 */
 	dma->dma_data_type = DMA01_NRML_2s_12b;

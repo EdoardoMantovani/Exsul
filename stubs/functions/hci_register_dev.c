@@ -4,15 +4,24 @@ int hci_register_dev(struct hci_dev *hdev){
 
 	if (hdev == NULL){
 		ret = -EINVAL;
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] hci_dev is NULL!\n");
+		#endif
 		return ret;
 	}
 	if (hdev->open == NULL || hdev->close == NULL || hdev->send == NULL){
 		ret = -EINVAL;
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] hci_dev open, close or send callbacks are NULL!\n");
+		#endif
 		return ret;
 	}
 	if(director.hci_state_initialized == false){
 		ret = hci_runtime_init(&director);
 		if(ret < 0){
+			#ifdef ENABLE_DBG_PRINT
+			printf("[!] failed to initialize the hci runtime context!\n");
+			#endif
 			return ret;
 		}
 	}
@@ -22,6 +31,9 @@ int hci_register_dev(struct hci_dev *hdev){
 	hdev->workqueue = alloc_workqueue("%s", WQ_HIGHPRI, hdev->name);
 	if (hdev->workqueue == NULL) {
 		ret = -ENOMEM;
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] failed to allocate the hci workqueue!\n");
+		#endif
 		goto err;
 	}
 	hdev->req_workqueue = alloc_workqueue("%s", WQ_HIGHPRI, hdev->name);
@@ -29,6 +41,9 @@ int hci_register_dev(struct hci_dev *hdev){
 		destroy_workqueue(hdev->workqueue);
 		hdev->workqueue = NULL;
 		ret = -ENOMEM;
+		#ifdef ENABLE_DBG_PRINT
+		printf("[!] failed to allocate the hci recv workqueue!\n");
+		#endif
 		goto err;
 	}
 

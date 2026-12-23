@@ -872,6 +872,7 @@ extern unsigned long __ref_stack_chk_guard;;
 extern unsigned char __tracepoint_sched_set_state_tp[128];;
 extern unsigned long long _random_kmalloc_seed;;
 extern const u8 bcast_addr[ETH_ALEN] ;
+extern struct cpuinfo_x86 boot_cpu_data;;
 extern const unsigned char bridge_tunnel_header[] __aligned(2) ;
 extern void *const_current_task ;
 extern int cpu_number;;

@@ -22,5 +22,8 @@ int usb_find_common_endpoints(struct usb_host_interface *alt, struct usb_endpoin
 		}
 	}
 	ret = -EINVAL;
+	#ifdef ENABLE_DBG_PRINT
+	printf("[!] failed to find usb endpoints!\n");
+	#endif
 	return ret;
 }

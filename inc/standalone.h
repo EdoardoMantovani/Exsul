@@ -44,12 +44,20 @@ void *get_ieee80211_priv_data(void){
 	return ieee80211_priv(hw);
 }
 
-/* skb_get_data: API function for the standalone ELF which permits to get the 'data' field fo the 'skb', not possible from the tcc scripting environment */
+/* skb_get_data: API function for the standalone ELF which permits to get the 'data' field for the 'skb', not possible from the tcc scripting environment */
 void *skb_get_data(struct sk_buff *skb){
 	if(skb == NULL){
 		return NULL;
 	}
 	return skb->data;
+}
+
+/* skb_get_len: API function for the standalone ELF which permits to get the 'len' field for the 'skb', not possible from the tcc scripting environment */
+int skb_get_len(struct sk_buff *skb){
+	int ret = 0;
+
+	ret = skb->len;
+	return ret;
 }
 
 /* get_hci_dev: used for returning the registered 'hci_dev' for bluetooth devices */
