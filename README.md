@@ -245,8 +245,9 @@ The order of the modules is very important!
 
 ## Current Limitations
 
-- Correct structure offsets are critical; wrong offsets usually become memory corruption or invalid callback calls.
 - USB, firmware loading, workqueues, timers, cfg80211, mac80211, netdev, and allocation semantics are approximations of kernel behavior, they works fine in general but they won't handle every flags passed by the kernel modules for now.
+- Support for Mediatek Wi-Fi and AIC8800 isn't full
+- Still some problems with the USB detach/redetection part
 
 ## FAQ
 
