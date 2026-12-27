@@ -960,7 +960,7 @@ struct internal_cb_table sym_table[4096] = {
     [951] = { .function_name = "connection_handle_m1", .function_ptr = connection_handle_m1, .function_size = 1776 },
     [952] = { .function_name = "connection_prepare_station", .function_ptr = connection_prepare_station, .function_size = 1476 },
     [953] = { .function_name = "connection_send_assoc", .function_ptr = connection_send_assoc, .function_size = 975 },
-    [954] = { .function_name = "scan_process_deferred", .function_ptr = scan_process_deferred, .function_size = 1102 },
+    [954] = { .function_name = "scan_process_deferred", .function_ptr = scan_process_deferred, .function_size = 1213 },
     [955] = { .function_name = "mesh_peer_add", .function_ptr = mesh_peer_add, .function_size = 2291 },
     [956] = { .function_name = "mac80211_ap_start", .function_ptr = mac80211_ap_start, .function_size = 1766 },
     [957] = { .function_name = "connection_stop_locked", .function_ptr = connection_stop_locked, .function_size = 1882 },

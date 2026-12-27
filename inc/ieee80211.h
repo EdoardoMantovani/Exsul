@@ -11310,10 +11310,12 @@ static inline void scan_cache_observe_rx_status(struct ieee80211_local *local, s
 	end:
 }
 
-/* print the scan results */
+/* scan_cache_print: print the scan results */
 static inline void scan_cache_print(void){
 	int printed = 0;
+	bool is_duplicate = false;
 	u32 current_generation = 0;
+	struct exsul_scan_result *other = NULL;
 	struct exsul_scan_result *entry = NULL;
 
 	current_generation = atomic_load(&director.scan_generation);
@@ -11325,8 +11327,19 @@ static inline void scan_cache_print(void){
 		if (!entry->valid){
 			continue;
 		}
-
-		printf("[%03u] %02x:%02x:%02x:%02x:%02x:%02x  ",
+		is_duplicate = false;
+		for (u32 j = 0; entry->ssid_len && j < EXSUL_MAX_SCAN_RESULTS; j++) {
+			other = &director.scan_results[j];
+			if (other->valid && other->ssid_len == entry->ssid_len && other->center_freq == entry->center_freq && other->channel == entry->channel && memcmp(other->ssid, entry->ssid, entry->ssid_len) == 0 &&
+				(other->signal > entry->signal || (other->signal == entry->signal && j < i))) {
+				is_duplicate = true;
+				break;
+			}
+		}
+		if (is_duplicate == true){
+			continue;
+		}
+		printf("[%03u] %02x:%02x:%02x:%02x:%02x:%02x:%02x  ",
 		       printed,
 		       entry->bssid[0], entry->bssid[1], entry->bssid[2],
 		       entry->bssid[3], entry->bssid[4], entry->bssid[5]);
@@ -11354,15 +11367,20 @@ static inline void scan_cache_print(void){
 	pthread_mutex_unlock(&director.scan_cache_lock);
 }
 
-/* The existing scan loop handles deferral/watchdogs; no detached helpers. */
 static inline void scan_cache_schedule_print(void){
-	if(!atomic_load(&director.finalizing)){
+	int ret = 0;
+
+	ret = atomic_load(&director.finalizing);
+	if(ret == 0){
 		atomic_store(&director.scan_print_deadline, connection_now_ms() + 2000);
 	}
 }
 
 static inline void scan_complete_defer(void){
-	if(!atomic_load(&director.finalizing)){
+	int ret = 0;
+
+	ret = atomic_load(&director.finalizing);
+	if(ret == 0){
 		atomic_store(&director.scan_complete_deadline, connection_now_ms() + 200);
 	}
 }
